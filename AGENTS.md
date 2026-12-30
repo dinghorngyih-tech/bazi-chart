@@ -23,6 +23,10 @@
   1. **目前分支與修改摘要**（確認目前分支非 `main`，列出新增／變更檔案清單與功能摘要）
   2. **安全檢查結果**（逐項核對上述安全檢查清單，含 XSS／危險 API、機密資訊、`storage.js` 驗證）
   3. **完整 Diff**（本次所有變更的完整 `git diff` 內容）
-- **只有在收到使用者明確回覆放行暗號「`OK`」或「`可以`」後，才能執行 `git commit` 與 `git push`（推至當前新分支）。**
+- **只有在收到使用者明確回覆放行暗號「`OK`」或「`可以`」後，才能執行後續 Git 上線流程。**
+- 收到「`OK`」或「`可以`」後，請直接接續執行以下完整流程，不再額外詢問：
+  1. `git add`、`git commit` 與 `git push -u origin <當前新分支>`
+  2. 透過 `gh pr create` 建立指向 `main` 的 Pull Request
+  3. 透過 `gh pr merge --merge --delete-branch` 合併回 `main` 並刪除遠端功能分支
+  4. 切回 `main` 並執行 `git pull origin main` 同步最新狀態，最後回報 PR 連結、Merge Commit 與正式版網站連結
 - 若使用者提出修改意見，須先調整並重新輸出上述三項內容，再次等待「`OK`」或「`可以`」放行。
-- 推送完成後，提供建立 Pull Request 的說明或連結，由使用者決定是否合併回 `main`。
