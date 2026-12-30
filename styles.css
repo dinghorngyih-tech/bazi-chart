@@ -1359,6 +1359,38 @@ summary:focus-visible {
   margin: 14px 0 10px;
 }
 
+.astro-precision-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.astro-precision-item {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.astro-precision-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.astro-precision-value {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.45;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
 /* 降維翻譯：白話生活標籤與五維領域雷達圖 */
 .year-headline {
   margin: 0 0 14px;
@@ -1890,6 +1922,7 @@ summary:focus-visible {
     font-size: 0.76rem;
     min-width: 0;
   }
+  .astro-precision-grid,
   .plain-tags-grid,
   .radar-layout {
     grid-template-columns: minmax(0, 1fr);
