@@ -30,10 +30,10 @@
 
   <nav id="mobileNav" class="mobile-nav" aria-label="手機快速導覽">
     <a href="#inputSection" class="mobile-nav-link active" data-target="inputSection">生辰輸入</a>
-    <a href="#pillarsCard" class="mobile-nav-link" data-target="pillarsCard">四柱命盤</a>
-    <a href="#elementsCard" class="mobile-nav-link" data-target="elementsCard">五行比例</a>
-    <a href="#luckCard" class="mobile-nav-link" data-target="luckCard">大運流年</a>
-    <a href="#interpretCard" class="mobile-nav-link" data-target="interpretCard">命盤解析</a>
+    <a href="#timelineCard" class="mobile-nav-link" data-target="timelineCard">運勢時間軸</a>
+    <a href="#pillarsCard" class="mobile-nav-link" data-target="pillarsCard">本命四柱</a>
+    <a href="#yearInsightCard" class="mobile-nav-link" data-target="yearInsightCard">流年解析</a>
+    <a href="#interpretCard" class="mobile-nav-link" data-target="interpretCard">本命解讀</a>
   </nav>
 
   <main class="container">
@@ -137,13 +137,12 @@
         </section>
       </aside>
 
-      <!-- 右側：命盤結果區 -->
+      <!-- 右側：靜態本命 × 動態運勢結果區 -->
       <section class="results" aria-label="八字命盤解析結果">
-        <div id="metaCard" class="card meta-card"></div>
-        <div id="pillarsCard" class="card"></div>
-        <div id="elementsCard" class="card"></div>
-        <div id="luckCard" class="card"></div>
-        <div id="flowCard" class="card"></div>
+        <div id="metaCard" class="card hero-card"></div>
+        <div id="timelineCard" class="card timeline-card"></div>
+        <div id="pillarsCard" class="card pillars-stage-card"></div>
+        <div id="yearInsightCard" class="card year-insight-card"></div>
         <div id="interpretCard" class="card"></div>
         <div class="mobile-bottom-actions">
           <button id="backToFormBtn" type="button" class="btn btn-secondary">修改生辰資料</button>

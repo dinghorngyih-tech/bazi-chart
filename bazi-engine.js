@@ -663,12 +663,375 @@
     };
   }
 
+  const PILLAR_PALACES = [
+    { key: "year", label: "年柱", palace: "原生家庭與外在人脈" },
+    { key: "month", label: "月柱", palace: "事業場域與核心節奏" },
+    { key: "day", label: "日柱", palace: "自我狀態與伴侶關係" },
+    { key: "hour", label: "時柱", palace: "創造作品與未來願景" }
+  ];
+
+  // 天干五合（甲己0-5 乙庚1-6 丙辛2-7 丁壬3-8 戊癸4-9）
+  const STEM_COMBINE_MAP = {
+    "0-5": "合化土",
+    "1-6": "合化金",
+    "2-7": "合化水",
+    "3-8": "合化木",
+    "4-9": "合化火"
+  };
+
+  // 天干四沖（甲庚0-6 乙辛1-7 丙壬2-8 丁癸3-9）
+  const STEM_CLASH_SET = new Set(["0-6", "1-7", "2-8", "3-9"]);
+
+  // 地支六合（子丑0-1 寅亥2-11 卯戌3-10 辰酉4-9 巳申5-8 午未6-7）
+  const BRANCH_SIX_COMBINE_MAP = {
+    "0-1": "合土",
+    "2-11": "合木",
+    "3-10": "合火",
+    "4-9": "合金",
+    "5-8": "合水",
+    "6-7": "合土"
+  };
+
+  // 地支六沖（子午0-6 丑未1-7 寅申2-8 卯酉3-9 辰戌4-10 巳亥5-11）
+  const BRANCH_CLASH_SET = new Set(["0-6", "1-7", "2-8", "3-9", "4-10", "5-11"]);
+
+  // 地支六害（子未0-7 丑午1-6 寅巳2-5 卯辰3-4 申亥8-11 酉戌9-10）
+  const BRANCH_HARM_SET = new Set(["0-7", "1-6", "2-5", "3-4", "8-11", "9-10"]);
+
+  // 地支相刑（無禮0-3、無恩2-5/5-8/2-8、恃勢1-10/7-10/1-7、自刑4-4/6-6/9-9/11-11）
+  const BRANCH_PUNISH_MAP = {
+    "0-3": "無禮之刑",
+    "2-5": "無恩之刑",
+    "5-8": "無恩之刑",
+    "2-8": "無恩之刑",
+    "1-10": "恃勢之刑",
+    "7-10": "恃勢之刑",
+    "1-7": "恃勢之刑",
+    "4-4": "自刑",
+    "6-6": "自刑",
+    "9-9": "自刑",
+    "11-11": "自刑"
+  };
+
+  // 地支三合局（半合判定）
+  const BRANCH_TRINE_GROUPS = [
+    { branches: [8, 0, 4], element: "水" },
+    { branches: [2, 6, 10], element: "火" },
+    { branches: [5, 9, 1], element: "金" },
+    { branches: [11, 3, 7], element: "木" }
+  ];
+
+  const GENERATED_BY_EL = { 木: "水", 火: "木", 土: "火", 金: "土", 水: "金" };
+  const GENERATES_EL = { 木: "火", 火: "土", 土: "金", 金: "水", 水: "木" };
+
+  function makePairKey(a, b) {
+    return a <= b ? a + "-" + b : b + "-" + a;
+  }
+
+  function clampScore(value, minVal, maxVal) {
+    if (!Number.isFinite(value)) return Math.round((minVal + maxVal) / 2);
+    return Math.round(Math.max(minVal, Math.min(maxVal, value)));
+  }
+
+  /**
+   * 判定指定干支（流年或大運）與本命四柱之間的「合、沖、刑、害、半合」互動
+   */
+  function analyzeGanZhiInteractions(targetStemIdx, targetBranchIdx, pillars) {
+    const items = [];
+    const byPillar = [[], [], [], []];
+    if (!Array.isArray(pillars)) {
+      return { items, byPillar, hasAny: false };
+    }
+
+    const tStemText = STEMS[targetStemIdx] || "";
+    const tBranchText = BRANCHES[targetBranchIdx] || "";
+
+    for (let idx = 0; idx < Math.min(4, pillars.length); idx++) {
+      const p = pillars[idx];
+      if (!p || p.unknown) continue;
+      const palaceInfo = PILLAR_PALACES[idx];
+
+      // 1. 天干五合／天干相沖
+      if (Number.isInteger(p.stem)) {
+        const sKey = makePairKey(targetStemIdx, p.stem);
+        if (STEM_COMBINE_MAP[sKey]) {
+          const item = {
+            pillarIndex: idx,
+            pillarLabel: palaceInfo.label,
+            palace: palaceInfo.palace,
+            targetPart: "stem",
+            relationType: "combine",
+            relationLabel: "天干五合",
+            shortBadge: "合",
+            tone: "harmonious",
+            pairText: tStemText + p.stemText + STEM_COMBINE_MAP[sKey]
+          };
+          items.push(item);
+          byPillar[idx].push(item);
+        } else if (STEM_CLASH_SET.has(sKey)) {
+          const item = {
+            pillarIndex: idx,
+            pillarLabel: palaceInfo.label,
+            palace: palaceInfo.palace,
+            targetPart: "stem",
+            relationType: "clash",
+            relationLabel: "天干相沖",
+            shortBadge: "沖",
+            tone: "dynamic",
+            pairText: tStemText + p.stemText + "相沖"
+          };
+          items.push(item);
+          byPillar[idx].push(item);
+        }
+      }
+
+      // 2. 地支六合／六沖／相刑／六害／半合
+      if (Number.isInteger(p.branch)) {
+        const bKey = makePairKey(targetBranchIdx, p.branch);
+        if (BRANCH_CLASH_SET.has(bKey)) {
+          const item = {
+            pillarIndex: idx,
+            pillarLabel: palaceInfo.label,
+            palace: palaceInfo.palace,
+            targetPart: "branch",
+            relationType: "clash",
+            relationLabel: "地支六沖",
+            shortBadge: "沖",
+            tone: "dynamic",
+            pairText: tBranchText + p.branchText + "沖"
+          };
+          items.push(item);
+          byPillar[idx].push(item);
+        } else if (BRANCH_SIX_COMBINE_MAP[bKey]) {
+          const item = {
+            pillarIndex: idx,
+            pillarLabel: palaceInfo.label,
+            palace: palaceInfo.palace,
+            targetPart: "branch",
+            relationType: "combine",
+            relationLabel: "地支六合",
+            shortBadge: "合",
+            tone: "harmonious",
+            pairText: tBranchText + p.branchText + BRANCH_SIX_COMBINE_MAP[bKey]
+          };
+          items.push(item);
+          byPillar[idx].push(item);
+        } else {
+          // 檢查三合半合（須包含中神或同局兩支相異）
+          if (targetBranchIdx !== p.branch) {
+            for (const grp of BRANCH_TRINE_GROUPS) {
+              if (grp.branches.includes(targetBranchIdx) && grp.branches.includes(p.branch)) {
+                const item = {
+                  pillarIndex: idx,
+                  pillarLabel: palaceInfo.label,
+                  palace: palaceInfo.palace,
+                  targetPart: "branch",
+                  relationType: "halfTrine",
+                  relationLabel: "三合半合",
+                  shortBadge: "半合",
+                  tone: "harmonious",
+                  pairText: tBranchText + p.branchText + "半合" + grp.element
+                };
+                items.push(item);
+                byPillar[idx].push(item);
+                break;
+              }
+            }
+          }
+        }
+
+        if (BRANCH_PUNISH_MAP[bKey]) {
+          const item = {
+            pillarIndex: idx,
+            pillarLabel: palaceInfo.label,
+            palace: palaceInfo.palace,
+            targetPart: "branch",
+            relationType: "punish",
+            relationLabel: "地支相刑",
+            shortBadge: "刑",
+            tone: "caution",
+            pairText: tBranchText + p.branchText + BRANCH_PUNISH_MAP[bKey]
+          };
+          items.push(item);
+          byPillar[idx].push(item);
+        }
+
+        if (BRANCH_HARM_SET.has(bKey)) {
+          const item = {
+            pillarIndex: idx,
+            pillarLabel: palaceInfo.label,
+            palace: palaceInfo.palace,
+            targetPart: "branch",
+            relationType: "harm",
+            relationLabel: "地支六害",
+            shortBadge: "害",
+            tone: "caution",
+            pairText: tBranchText + p.branchText + "相害"
+          };
+          items.push(item);
+          byPillar[idx].push(item);
+        }
+      }
+    }
+
+    return {
+      items,
+      byPillar,
+      hasAny: items.length > 0
+    };
+  }
+
+  function getLuckCycleYears(luckPillar, dayStemIdx) {
+    if (!luckPillar || !Number.isInteger(luckPillar.yearFrom)) return [];
+    return computeFlowYears(luckPillar.yearFrom, 10, dayStemIdx);
+  }
+
+  function findLuckPillarForYear(luck, targetYear) {
+    if (!luck || !Array.isArray(luck.pillars) || luck.pillars.length === 0) return null;
+    const found = luck.pillars.find((lp) => targetYear >= lp.yearFrom && targetYear <= lp.yearTo);
+    if (found) return found;
+    if (targetYear < luck.pillars[0].yearFrom) return luck.pillars[0];
+    return luck.pillars[luck.pillars.length - 1];
+  }
+
+  /**
+   * 依日主強弱、大運／流年五行十神與沖合刑害，計算年度綜合起伏分數與五維現代領域指數（0–100）
+   */
+  function evaluateYearEnergy(chart, luckPillar, flowYear, interactions) {
+    const dmEl = chart.meta.dayMasterElement;
+    const supportEl = GENERATED_BY_EL[dmEl];
+    const outputEl = GENERATES_EL[dmEl];
+    const fe = chart.fiveElements;
+    const monthBranchEl = chart.pillars[1].branchElement;
+    const monthSupport = monthBranchEl === dmEl || monthBranchEl === supportEl;
+    const selfScore = (fe.percentages[dmEl] || 0) + (fe.percentages[supportEl] || 0) * 0.7;
+
+    let strength = "balanced";
+    if (selfScore >= 46 || (monthSupport && selfScore >= 38)) {
+      strength = "strong";
+    } else if (selfScore <= 26 || (!monthSupport && selfScore <= 32)) {
+      strength = "weak";
+    }
+
+    const elementBias = (elName) => {
+      const isSupport = elName === dmEl || elName === supportEl;
+      if (strength === "weak") return isSupport ? 10 : -5;
+      if (strength === "strong") return isSupport ? -5 : 9;
+      return elName === outputEl || elName === supportEl ? 6 : 3;
+    };
+
+    const inter = interactions || analyzeGanZhiInteractions(flowYear.stem, flowYear.branch, chart.pillars);
+
+    let overall = 64;
+    overall += elementBias(flowYear.stemElement) * 0.75;
+    overall += elementBias(flowYear.branchElement) * 0.95;
+    if (luckPillar) {
+      overall += elementBias(luckPillar.stemElement) * 0.35;
+      overall += elementBias(luckPillar.branchElement) * 0.45;
+    }
+
+    let career = 62;
+    let wealth = 60;
+    let relationship = 62;
+    let health = 68;
+    let growth = 64;
+
+    const tgSet = [flowYear.tenGod, flowYear.branchTenGod, luckPillar ? luckPillar.tenGod : null];
+    for (let i = 0; i < tgSet.length; i++) {
+      const tg = tgSet[i];
+      const w = i === 0 ? 1.0 : i === 1 ? 0.85 : 0.45;
+      if (tg === "正官" || tg === "七殺") {
+        career += 13 * w;
+        health -= (tg === "七殺" ? 5 : 1) * w;
+        growth += 4 * w;
+      } else if (tg === "正財" || tg === "偏財") {
+        wealth += 15 * w;
+        career += 5 * w;
+        relationship += 5 * w;
+      } else if (tg === "食神" || tg === "傷官") {
+        growth += 13 * w;
+        wealth += 8 * w;
+        health += (tg === "食神" ? 6 : -2) * w;
+        relationship += (tg === "傷官" ? -3 : 5) * w;
+      } else if (tg === "正印" || tg === "偏印") {
+        growth += 14 * w;
+        health += 9 * w;
+        career += 6 * w;
+      } else if (tg === "比肩" || tg === "劫財") {
+        relationship += 8 * w;
+        career += 5 * w;
+        wealth += (tg === "劫財" ? -6 : 2) * w;
+      }
+    }
+
+    // 十二長生影響健康與整體活力
+    if (["長生", "冠帶", "臨官", "帝旺"].includes(flowYear.changSheng)) {
+      health += 7;
+      overall += 4;
+    } else if (["病", "死", "墓", "絕"].includes(flowYear.changSheng)) {
+      health -= 5;
+      overall -= 3;
+    }
+
+    // 本命與流年的沖、合、刑、害細調
+    for (const rel of inter.items) {
+      if (rel.relationType === "combine" || rel.relationType === "halfTrine") {
+        overall += 5;
+        if (rel.pillarIndex === 0) relationship += 8;
+        if (rel.pillarIndex === 1) career += 9;
+        if (rel.pillarIndex === 2) { relationship += 10; health += 4; }
+        if (rel.pillarIndex === 3) growth += 9;
+      } else if (rel.relationType === "clash") {
+        overall -= 4;
+        if (rel.pillarIndex === 0) relationship -= 4;
+        if (rel.pillarIndex === 1) { career += 3; health -= 4; } // 事業變動大
+        if (rel.pillarIndex === 2) { relationship -= 8; health -= 6; }
+        if (rel.pillarIndex === 3) { growth += 4; health -= 3; }
+      } else if (rel.relationType === "punish" || rel.relationType === "harm") {
+        overall -= 5;
+        health -= 6;
+        if (rel.pillarIndex === 2) relationship -= 7;
+        if (rel.pillarIndex === 1) career -= 4;
+      }
+    }
+
+    const overallScore = clampScore(overall, 35, 95);
+    const hasClash = inter.items.some((r) => r.relationType === "clash");
+    const hasCombine = inter.items.some((r) => r.relationType === "combine" || r.relationType === "halfTrine");
+
+    let trendTag = "穩步推進";
+    if (overallScore >= 76 && !hasClash) {
+      trendTag = "順勢開拓";
+    } else if (hasClash && overallScore >= 60) {
+      trendTag = "主動轉型";
+    } else if (overallScore <= 55) {
+      trendTag = "蓄力調整";
+    } else if (hasCombine) {
+      trendTag = "資源合流";
+    }
+
+    const dimensions = [
+      { key: "career", label: "事業／學業", score: clampScore(career, 30, 96) },
+      { key: "wealth", label: "財富／資源", score: clampScore(wealth, 30, 96) },
+      { key: "relationship", label: "感情／人際", score: clampScore(relationship, 30, 96) },
+      { key: "health", label: "健康／心態", score: clampScore(health, 30, 96) },
+      { key: "growth", label: "學習／成長", score: clampScore(growth, 30, 96) }
+    ];
+
+    return {
+      overall: overallScore,
+      trendTag,
+      dimensions
+    };
+  }
+
   const api = {
     STEMS,
     BRANCHES,
     ELEMENTS,
     STEM_ELEMENT,
     BRANCH_ELEMENT,
+    PILLAR_PALACES,
     calculateBaZi,
     getJieTermsForYear,
     getDayJiaziIndex,
@@ -679,7 +1042,11 @@
     getNaYin,
     getKongWang,
     getChangSheng,
-    formatUtc8
+    formatUtc8,
+    analyzeGanZhiInteractions,
+    getLuckCycleYears,
+    findLuckPillarForYear,
+    evaluateYearEnergy
   };
 
   if (typeof module !== "undefined" && module.exports) {

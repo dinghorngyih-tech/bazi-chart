@@ -9,8 +9,14 @@
   const engine = window.BaziEngine;
   const interpret = window.BaziInterpret;
 
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
   let currentChart = null;
+  let currentReport = null;
   let currentState = null;
+  let selectedLuckStep = 1;
+  let selectedYear = new Date().getFullYear();
+  let advancedDetailsOpen = false;
 
   // 安全 DOM 建構函式（不使用任何 HTML 字串解析，亦封鎖字串型事件屬性）
   function el(tag, attrs, children) {
@@ -50,6 +56,38 @@
       }
     } else if (typeof children === "string" || typeof children === "number") {
       node.textContent = String(children);
+    }
+    return node;
+  }
+
+  // 安全原生 SVG 建構函式（完全不經 HTML/SVG 字串解析）
+  function svgEl(tag, attrs, children) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs && typeof attrs === "object") {
+      for (const [key, value] of Object.entries(attrs)) {
+        if (value === null || value === undefined || value === false) continue;
+        const lowerKey = key.toLowerCase();
+        if (lowerKey === "innerhtml" || lowerKey === "outerhtml") continue;
+        if (key === "text") {
+          node.textContent = String(value);
+        } else if (key.startsWith("on")) {
+          if (typeof value === "function") {
+            node.addEventListener(key.slice(2).toLowerCase(), value);
+          }
+        } else {
+          node.setAttribute(key, value === true ? "" : String(value));
+        }
+      }
+    }
+    if (Array.isArray(children)) {
+      for (const child of children) {
+        if (child === null || child === undefined || child === false) continue;
+        node.appendChild(
+          typeof child === "string" || typeof child === "number"
+            ? document.createTextNode(String(child))
+            : child
+        );
+      }
     }
     return node;
   }
@@ -131,32 +169,103 @@
     syncTimeControls();
   }
 
-  function renderMeta(chart, displayName) {
+  function getSelectedLuckPillar() {
+    if (!currentChart || !currentChart.luck || !currentChart.luck.pillars.length) return null;
+    return (
+      currentChart.luck.pillars.find((lp) => lp.step === selectedLuckStep) ||
+      currentChart.luck.pillars[0]
+    );
+  }
+
+  function getActiveCycleContext() {
+    const luckPillar = getSelectedLuckPillar();
+    const dayStemIdx = currentChart.pillars[2].stem;
+    const cycleYears = engine.getLuckCycleYears(luckPillar, dayStemIdx);
+    const yearMetrics = cycleYears.map((fy) => {
+      const interactions = engine.analyzeGanZhiInteractions(fy.stem, fy.branch, currentChart.pillars);
+      const energy = engine.evaluateYearEnergy(currentChart, luckPillar, fy, interactions);
+      return { flowYear: fy, interactions, energy };
+    });
+    const activeMetric =
+      yearMetrics.find((m) => m.flowYear.year === selectedYear) ||
+      yearMetrics[0];
+    if (activeMetric) {
+      selectedYear = activeMetric.flowYear.year;
+    }
+    return { luckPillar, cycleYears, yearMetrics, activeMetric };
+  }
+
+  function selectLuckAndYear(step, targetYear) {
+    if (!currentChart) return;
+    const lp = currentChart.luck.pillars.find((item) => item.step === step) || currentChart.luck.pillars[0];
+    selectedLuckStep = lp.step;
+    if (Number.isInteger(targetYear) && targetYear >= lp.yearFrom && targetYear <= lp.yearTo) {
+      selectedYear = targetYear;
+    } else {
+      const thisYear = new Date().getFullYear();
+      selectedYear = thisYear >= lp.yearFrom && thisYear <= lp.yearTo ? thisYear : lp.yearFrom;
+    }
+    renderDynamicSections();
+  }
+
+  function stepSelectedYear(delta) {
+    if (!currentChart) return;
+    const firstYear = currentChart.luck.pillars[0].yearFrom;
+    const lastYear = currentChart.luck.pillars[currentChart.luck.pillars.length - 1].yearTo;
+    const nextYear = Math.max(firstYear, Math.min(lastYear, selectedYear + delta));
+    const lp = engine.findLuckPillarForYear(currentChart.luck, nextYear);
+    if (lp) {
+      selectedLuckStep = lp.step;
+      selectedYear = nextYear;
+      renderDynamicSections();
+    }
+  }
+
+  function renderHeroCard(chart, report, displayName) {
     const card = document.getElementById("metaCard");
     clearNode(card);
 
+    const dmEl = chart.meta.dayMasterElement;
     const header = el("div", { className: "card-header" }, [
-      el("h2", { text: "排盤資訊｜" + displayName }),
+      el("div", { className: "section-kicker-wrap" }, [
+        el("span", { className: "section-kicker", text: "靜態本命・先天特質" }),
+        el("h2", { text: displayName + "的元神檔案" })
+      ]),
       el("span", {
         className: "badge",
-        text: chart.input.gender === "M" ? "男命（乾造）" : "女命（坤造）"
+        text: (chart.input.gender === "M" ? "男命（乾造）" : "女命（坤造）") + "・" + report.strengthLabel
       })
     ]);
 
+    const heroMain = el("div", { className: "hero-identity" }, [
+      el("div", { className: "hero-seal el-" + dmEl }, [
+        el("span", { className: "hero-seal-char", text: chart.meta.dayMaster }),
+        el("span", { className: "hero-seal-el", text: chart.meta.dayMasterYinYang + dmEl })
+      ]),
+      el("div", { className: "hero-copy" }, [
+        el("div", {
+          className: "hero-title",
+          text: "你是「" + chart.meta.dayMaster + dmEl + "」・" + report.dayMasterSymbol
+        }),
+        el("p", { className: "hero-headline", text: report.dayMasterHeadline }),
+        el("div", { className: "hero-tags" }, (report.dayMasterTags || []).map((t) =>
+          el("span", { className: "hero-tag", text: t })
+        ))
+      ])
+    ]);
+
     const solarOffsetText = chart.input.useTrueSolar
-      ? (chart.meta.trueSolarOffsetMin >= 0 ? "+" : "") + chart.meta.trueSolarOffsetMin + " 分鐘（" + chart.input.longitude + "°）"
+      ? (chart.meta.trueSolarOffsetMin >= 0 ? "+" : "") + chart.meta.trueSolarOffsetMin + " 分（" + chart.input.longitude + "°）"
       : "未啟用";
 
-    const items = [
+    const quickFacts = [
       ["八字年份 / 生肖", chart.meta.baziYear + " 年（屬" + chart.meta.zodiac + "）"],
       ["有效計算時間", chart.meta.effectiveTimeText],
-      ["當前所屬節氣", chart.meta.currentTermName + "（" + chart.meta.currentTermTime + "）"],
-      ["日主（元神）", chart.meta.dayMaster + chart.meta.dayMasterElement + "（" + chart.meta.dayMasterYinYang + "）"],
-      ["真太陽時校正", solarOffsetText],
-      ["大運起運", chart.luck.direction + "・約 " + chart.luck.startAgeYears + " 歲 " + chart.luck.startAgeMonths + " 個月"]
+      ["所屬節氣", chart.meta.currentTermName + "（" + chart.meta.currentTermTime + "）"],
+      ["起運節奏", chart.luck.direction + "・" + chart.luck.startAgeYears + " 歲 " + chart.luck.startAgeMonths + " 月（真太陽時：" + solarOffsetText + "）"]
     ];
 
-    const grid = el("div", { className: "meta-grid" }, items.map(([label, value]) =>
+    const factsGrid = el("div", { className: "meta-grid hero-facts" }, quickFacts.map(([label, value]) =>
       el("div", { className: "meta-box" }, [
         el("div", { className: "meta-label", text: label }),
         el("div", { className: "meta-value", text: value })
@@ -164,7 +273,8 @@
     ));
 
     card.appendChild(header);
-    card.appendChild(grid);
+    card.appendChild(heroMain);
+    card.appendChild(factsGrid);
 
     if (chart.meta.nearSolarTermWarning) {
       card.appendChild(el("div", { className: "warn-inline", text: "⚠ " + chart.meta.nearSolarTermWarning }));
@@ -177,15 +287,309 @@
     }
   }
 
-  function renderPillars(chart) {
-    const card = document.getElementById("pillarsCard");
-    clearNode(card);
+  function buildEnergyCurveSvg(yearMetrics, activeYear) {
+    const W = 560;
+    const H = 166;
+    const padL = 34;
+    const padR = 26;
+    const padT = 26;
+    const padB = 34;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const minScore = 30;
+    const maxScore = 100;
 
-    card.appendChild(el("div", { className: "card-header" }, [
-      el("h2", { text: "四柱命盤總表" }),
-      el("span", { className: "badge badge-muted", text: "含藏干・十神・納音・空亡・十二長生" })
+    const coords = yearMetrics.map((m, idx) => {
+      const x = padL + (yearMetrics.length > 1 ? (idx / (yearMetrics.length - 1)) * plotW : plotW / 2);
+      const ratio = (m.energy.overall - minScore) / (maxScore - minScore);
+      const y = padT + plotH * (1 - Math.max(0, Math.min(1, ratio)));
+      return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, metric: m };
+    });
+
+    // 平滑二次／三次貝茲路徑
+    let lineD = "";
+    for (let i = 0; i < coords.length; i++) {
+      if (i === 0) {
+        lineD += "M " + coords[i].x + " " + coords[i].y;
+      } else {
+        const prev = coords[i - 1];
+        const curr = coords[i];
+        const midX = Math.round(((prev.x + curr.x) / 2) * 10) / 10;
+        lineD += " C " + midX + " " + prev.y + ", " + midX + " " + curr.y + ", " + curr.x + " " + curr.y;
+      }
+    }
+    const baseY = padT + plotH;
+    const areaD = coords.length
+      ? lineD + " L " + coords[coords.length - 1].x + " " + baseY + " L " + coords[0].x + " " + baseY + " Z"
+      : "";
+
+    let peakIdx = 0;
+    for (let i = 1; i < coords.length; i++) {
+      if (coords[i].metric.energy.overall > coords[peakIdx].metric.energy.overall) {
+        peakIdx = i;
+      }
+    }
+
+    const svgChildren = [];
+
+    // 漸層定義
+    svgChildren.push(svgEl("defs", null, [
+      svgEl("linearGradient", { id: "energyAreaGrad", x1: "0", y1: "0", x2: "0", y2: "1" }, [
+        svgEl("stop", { offset: "0%", "stop-color": "var(--accent)", "stop-opacity": "0.28" }),
+        svgEl("stop", { offset: "100%", "stop-color": "var(--accent)", "stop-opacity": "0.02" })
+      ])
     ]));
 
+    // 水平參考線（50 / 70 / 90）
+    for (const refScore of [50, 70, 90]) {
+      const refY = Math.round((padT + plotH * (1 - (refScore - minScore) / (maxScore - minScore))) * 10) / 10;
+      svgChildren.push(svgEl("line", {
+        x1: padL,
+        y1: refY,
+        x2: W - padR,
+        y2: refY,
+        class: "curve-grid-line"
+      }));
+      svgChildren.push(svgEl("text", {
+        x: padL - 6,
+        y: refY + 3,
+        class: "curve-axis-label",
+        "text-anchor": "end",
+        text: String(refScore)
+      }));
+    }
+
+    if (areaD) {
+      svgChildren.push(svgEl("path", { d: areaD, fill: "url(#energyAreaGrad)", "pointer-events": "none" }));
+      svgChildren.push(svgEl("path", { d: lineD, class: "curve-stroke", "pointer-events": "none" }));
+    }
+
+    // 互動節點
+    coords.forEach((pt, idx) => {
+      const isSelected = pt.metric.flowYear.year === activeYear;
+      const isPeak = idx === peakIdx;
+      const grp = svgEl("g", {
+        class: "curve-point" + (isSelected ? " is-selected" : ""),
+        role: "button",
+        tabindex: "0",
+        "aria-label": pt.metric.flowYear.year + " 年（" + pt.metric.flowYear.ganZhi + "），綜合能量 " + pt.metric.energy.overall + " 分，" + pt.metric.energy.trendTag,
+        onClick: () => {
+          selectedYear = pt.metric.flowYear.year;
+          renderDynamicSections();
+        },
+        onKeydown: (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            selectedYear = pt.metric.flowYear.year;
+            renderDynamicSections();
+          }
+        }
+      }, [
+        svgEl("circle", { cx: pt.x, cy: pt.y, r: "14", fill: "transparent" }),
+        isSelected ? svgEl("circle", { cx: pt.x, cy: pt.y, r: "9", class: "curve-dot-halo" }) : null,
+        svgEl("circle", { cx: pt.x, cy: pt.y, r: isSelected ? "5.5" : "4", class: "curve-dot" }),
+        (isSelected || isPeak) ? svgEl("text", {
+          x: pt.x,
+          y: pt.y - 11,
+          class: isSelected ? "curve-val-active" : "curve-val-peak",
+          "text-anchor": "middle",
+          text: isSelected ? String(pt.metric.energy.overall) : "高峰 " + pt.metric.energy.overall
+        }) : null,
+        svgEl("text", {
+          x: pt.x,
+          y: H - 10,
+          class: isSelected ? "curve-year-active" : "curve-year-label",
+          "text-anchor": "middle",
+          text: String(pt.metric.flowYear.year).slice(-2) + "年"
+        })
+      ]);
+      svgChildren.push(grp);
+    });
+
+    return svgEl("svg", {
+      viewBox: "0 0 " + W + " " + H,
+      class: "energy-curve-svg",
+      role: "img",
+      "aria-label": "所選大運 10 年生命能量起伏折線圖"
+    }, svgChildren);
+  }
+
+  function renderTimelineCard(ctx) {
+    const card = document.getElementById("timelineCard");
+    clearNode(card);
+
+    const thisYear = new Date().getFullYear();
+    const { luckPillar, yearMetrics, activeMetric } = ctx;
+    const activeFy = activeMetric.flowYear;
+
+    const header = el("div", { className: "card-header timeline-header" }, [
+      el("div", { className: "section-kicker-wrap" }, [
+        el("span", { className: "section-kicker", text: "動態運勢・互動式時間軸" }),
+        el("h2", { text: activeFy.year + " " + activeFy.ganZhi + "年（" + activeMetric.energy.trendTag + "）" })
+      ]),
+      el("div", { className: "timeline-step-btns" }, [
+        el("button", {
+          type: "button",
+          className: "btn btn-small btn-ghost",
+          "aria-label": "切換至上一年",
+          text: "◀ 上一年",
+          onClick: () => stepSelectedYear(-1)
+        }),
+        el("button", {
+          type: "button",
+          className: "btn btn-small btn-ghost",
+          text: "回到今年",
+          onClick: () => {
+            const lp = engine.findLuckPillarForYear(currentChart.luck, thisYear);
+            if (lp) selectLuckAndYear(lp.step, thisYear);
+          }
+        }),
+        el("button", {
+          type: "button",
+          className: "btn btn-small btn-ghost",
+          "aria-label": "切換至下一年",
+          text: "下一年 ▶",
+          onClick: () => stepSelectedYear(1)
+        })
+      ])
+    ]);
+
+    // 1. 大運選擇列（8 步大運）
+    const luckLabel = el("div", { className: "timeline-row-label" }, [
+      el("span", { text: "選擇 10 年大運" }),
+      el("span", {
+        className: "timeline-row-hint",
+        text: "目前：" + luckPillar.ganZhi + "大運（" + luckPillar.ageFrom + "–" + luckPillar.ageTo + " 歲・" + luckPillar.yearFrom + "–" + luckPillar.yearTo + "）"
+      })
+    ]);
+
+    const luckGrid = el("div", { className: "timeline-luck-grid", role: "group", "aria-label": "八步大運選擇器" }, currentChart.luck.pillars.map((lp) => {
+      const isSelected = lp.step === luckPillar.step;
+      const isCurrent = thisYear >= lp.yearFrom && thisYear <= lp.yearTo;
+      return el("button", {
+        type: "button",
+        className: "tl-luck-btn" + (isSelected ? " is-selected" : "") + (isCurrent ? " is-now" : ""),
+        "aria-pressed": isSelected ? "true" : "false",
+        onClick: () => selectLuckAndYear(lp.step)
+      }, [
+        el("span", { className: "tl-luck-age", text: lp.ageFrom + "歲" + (isCurrent ? "・當運" : "") }),
+        el("span", { className: "tl-luck-gz" }, [
+          el("span", { className: "gz-char el-" + lp.stemElement, text: lp.ganZhi[0] }),
+          el("span", { className: "gz-char el-" + lp.branchElement, text: lp.ganZhi[1] })
+        ]),
+        el("span", { className: "tl-luck-years", text: lp.yearFrom + "–" + String(lp.yearTo).slice(-2) })
+      ]);
+    }));
+
+    // 2. 流年選擇列（該大運內 10 個流年）
+    const yearLabel = el("div", { className: "timeline-row-label" }, [
+      el("span", { text: "點選流年即時檢視化學反應" }),
+      el("span", { className: "timeline-row-hint", text: "干支以立春換年為基準" })
+    ]);
+
+    const yearGrid = el("div", { className: "timeline-year-grid", role: "group", "aria-label": "流年選擇器" }, yearMetrics.map((m) => {
+      const fy = m.flowYear;
+      const isSelected = fy.year === activeFy.year;
+      const isThisYear = fy.year === thisYear;
+      const hasHit = m.interactions.hasAny;
+      return el("button", {
+        type: "button",
+        className: "tl-year-btn" + (isSelected ? " is-selected" : "") + (isThisYear ? " is-now" : ""),
+        "aria-pressed": isSelected ? "true" : "false",
+        onClick: () => {
+          selectedYear = fy.year;
+          renderDynamicSections();
+        }
+      }, [
+        el("span", { className: "tl-year-num", text: fy.year + (isThisYear ? " 今" : "") }),
+        el("span", { className: "tl-year-gz" }, [
+          el("span", { className: "gz-char el-" + fy.stemElement, text: fy.ganZhi[0] }),
+          el("span", { className: "gz-char el-" + fy.branchElement, text: fy.ganZhi[1] })
+        ]),
+        el("span", {
+          className: "tl-year-dot" + (hasHit ? " has-hit" : ""),
+          text: m.energy.overall + "分"
+        })
+      ]);
+    }));
+
+    // 3. 生命能量起伏折線圖（原生 SVG）
+    const curveBox = el("div", { className: "curve-box" }, [
+      el("div", { className: "curve-box-head" }, [
+        el("span", { className: "curve-box-title", text: "十年生命能量起伏曲線（點擊圓點切換年份）" }),
+        el("span", {
+          className: "badge",
+          text: activeFy.year + " 綜合指數 " + activeMetric.energy.overall + "／100"
+        })
+      ]),
+      buildEnergyCurveSvg(yearMetrics, activeFy.year)
+    ]);
+
+    card.appendChild(header);
+    card.appendChild(luckLabel);
+    card.appendChild(luckGrid);
+    card.appendChild(yearLabel);
+    card.appendChild(yearGrid);
+    card.appendChild(curveBox);
+  }
+
+  function buildInteractionArcsSvg(interactions) {
+    const W = 400;
+    const H = 56;
+    const centers = [50, 150, 250, 350];
+    const startX = 200;
+    const startY = 4;
+    const endY = 52;
+    const children = [];
+
+    // 中心起點圓點
+    children.push(svgEl("circle", { cx: startX, cy: startY + 2, r: "3.5", class: "arc-origin" }));
+
+    for (let idx = 0; idx < 4; idx++) {
+      const rels = interactions.byPillar[idx] || [];
+      if (rels.length === 0) continue;
+      const primary = rels.find((r) => r.relationType === "clash") || rels[0];
+      const endX = centers[idx];
+      const d = "M " + startX + " " + (startY + 2) +
+        " C " + startX + " 34, " + endX + " 20, " + endX + " " + (endY - 4);
+
+      children.push(svgEl("path", {
+        d,
+        class: "interaction-arc arc-" + primary.tone
+      }));
+      children.push(svgEl("circle", {
+        cx: endX,
+        cy: endY - 4,
+        r: "4",
+        class: "arc-tip arc-tip-" + primary.tone
+      }));
+      const midX = Math.round((startX + endX) / 2);
+      const midY = 27;
+      children.push(svgEl("rect", {
+        x: midX - 18,
+        y: midY - 9,
+        width: "36",
+        height: "18",
+        rx: "9",
+        class: "arc-pill-bg arc-pill-" + primary.tone
+      }));
+      children.push(svgEl("text", {
+        x: midX,
+        y: midY + 4,
+        "text-anchor": "middle",
+        class: "arc-pill-text",
+        text: primary.shortBadge
+      }));
+    }
+
+    return svgEl("svg", {
+      viewBox: "0 0 " + W + " " + H,
+      class: "interaction-arcs-svg",
+      "aria-hidden": "true"
+    }, children);
+  }
+
+  function buildAdvancedDetails(chart) {
     const thead = el("thead", null, [
       el("tr", null, [
         el("th", { className: "row-label", scope: "col", text: "項目" }),
@@ -231,20 +635,6 @@
       makeRow("十二長生", (p) => el("td", { text: p.changSheng }))
     ]);
 
-    card.appendChild(el("div", { className: "table-wrap" }, [
-      el("table", { className: "bazi-table" }, [thead, tbody])
-    ]));
-  }
-
-  function renderElements(chart) {
-    const card = document.getElementById("elementsCard");
-    clearNode(card);
-
-    card.appendChild(el("div", { className: "card-header" }, [
-      el("h2", { text: "五行能量分佈" }),
-      el("span", { className: "badge badge-muted", text: "天干 1.0｜藏干 本氣 1.0 / 中氣 0.6 / 餘氣 0.3" })
-    ]));
-
     const bars = el("div", { className: "element-bars" }, engine.ELEMENTS.map((name) => {
       const pct = chart.fiveElements.percentages[name] || 0;
       const raw = chart.fiveElements.rawCount[name] || 0;
@@ -268,75 +658,265 @@
       ]);
     }));
 
-    card.appendChild(bars);
+    const details = el("details", {
+      className: "advanced-details",
+      open: advancedDetailsOpen ? true : false,
+      onToggle: (e) => {
+        advancedDetailsOpen = Boolean(e.target.open);
+      }
+    }, [
+      el("summary", { className: "advanced-summary" }, [
+        el("span", { text: "進階專業檢視（完整藏干、十神、納音、空亡、十二長生與五行分佈）" }),
+        el("span", { className: "advanced-summary-hint", text: "展開／收合" })
+      ]),
+      el("div", { className: "advanced-body" }, [
+        el("div", { className: "table-wrap" }, [
+          el("table", { className: "bazi-table" }, [thead, tbody])
+        ]),
+        el("div", { className: "advanced-sub-title", text: "五行能量分佈（天干 1.0｜藏干 本氣 1.0 / 中氣 0.6 / 餘氣 0.3）" }),
+        bars
+      ])
+    ]);
+
+    return details;
   }
 
-  function renderLuck(chart) {
-    const card = document.getElementById("luckCard");
+  function renderPillarsStage(ctx) {
+    const card = document.getElementById("pillarsCard");
     clearNode(card);
 
-    const thisYear = new Date().getFullYear();
+    const { activeMetric } = ctx;
+    const fy = activeMetric.flowYear;
+    const interactions = activeMetric.interactions;
+
     card.appendChild(el("div", { className: "card-header" }, [
-      el("h2", { text: "八步大運" }),
+      el("div", { className: "section-kicker-wrap" }, [
+        el("span", { className: "section-kicker", text: "本命四柱 × 流年化學反應" }),
+        el("h2", { text: "四柱命盤與沖合互動" })
+      ]),
       el("span", {
         className: "badge badge-muted",
-        text: chart.luck.direction + "・起於 " + chart.luck.startYear + " 年（依節氣「" + chart.luck.refTermName + "」推算）"
+        text: interactions.hasAny
+          ? fy.year + " 年觸動 " + interactions.byPillar.filter((arr) => arr.length > 0).length + " 個本命宮位"
+          : fy.year + " 年本命四柱平穩無沖刑"
       })
     ]));
 
-    const grid = el("div", { className: "pill-scroll" }, chart.luck.pillars.map((lp) => {
-      const isCurrent = thisYear >= lp.yearFrom && thisYear <= lp.yearTo;
-      return el("div", { className: "luck-card" + (isCurrent ? " current" : "") }, [
-        isCurrent ? el("span", { className: "current-pill", text: "當運" }) : null,
-        el("div", { className: "luck-age", text: lp.ageFrom + "–" + lp.ageTo + " 歲" }),
-        el("div", { className: "luck-gz" }, [
-          el("span", { className: "gz-char el-" + lp.stemElement, text: lp.ganZhi[0] }),
-          el("span", { className: "gz-char el-" + lp.branchElement, text: lp.ganZhi[1] })
-        ]),
-        el("div", { className: "luck-sub", text: lp.tenGod + "｜" + lp.changSheng }),
-        el("div", { className: "luck-sub", text: lp.nayin }),
-        el("div", { className: "luck-age", text: lp.yearFrom + "–" + lp.yearTo })
-      ]);
-    }));
-
-    card.appendChild(grid);
-  }
-
-  function renderFlowYears(chart) {
-    const card = document.getElementById("flowCard");
-    clearNode(card);
-
-    const thisYear = new Date().getFullYear();
-    card.appendChild(el("div", { className: "card-header" }, [
-      el("h2", { text: "未來 10 年簡易流年" }),
-      el("span", { className: "badge badge-muted", text: "干支以立春換年為基準" })
-    ]));
-
-    const grid = el("div", { className: "pill-scroll" }, chart.flowYears.map((fy) => {
-      const isCurrent = fy.year === thisYear;
-      return el("div", { className: "flow-card" + (isCurrent ? " current" : "") }, [
-        isCurrent ? el("span", { className: "current-pill", text: "今年" }) : null,
-        el("div", { className: "flow-year", text: fy.year + " 年" }),
-        el("div", { className: "flow-gz" }, [
+    // 上方選定流年焦點膠囊
+    const flowFocus = el("div", { className: "flow-focus-bar" }, [
+      el("div", { className: "flow-focus-pill" }, [
+        el("span", { className: "flow-focus-year", text: fy.year + " 流年" }),
+        el("span", { className: "flow-focus-gz" }, [
           el("span", { className: "gz-char el-" + fy.stemElement, text: fy.ganZhi[0] }),
           el("span", { className: "gz-char el-" + fy.branchElement, text: fy.ganZhi[1] })
         ]),
-        el("div", { className: "flow-sub", text: "干：" + fy.tenGod + " / 支：" + fy.branchTenGod }),
-        el("div", { className: "flow-sub", text: fy.nayin + "（" + fy.zodiac + "）" }),
-        el("div", { className: "flow-year", text: "長生：" + fy.changSheng })
+        el("span", { className: "flow-focus-meta", text: fy.tenGod + " / " + fy.branchTenGod })
+      ])
+    ]);
+
+    card.appendChild(flowFocus);
+
+    if (interactions.hasAny) {
+      card.appendChild(buildInteractionArcsSvg(interactions));
+    } else {
+      card.appendChild(el("div", {
+        className: "calm-connector",
+        text: "✦ " + fy.year + "（" + fy.ganZhi + "）與本命四柱無劇烈沖刑害，氣場流轉平穩"
+      }));
+    }
+
+    const palaceShortNames = ["原生・人脈", "事業・場域", "自我・伴侶", "作品・願景"];
+
+    // 極簡四柱直立卡片
+    const minimalGrid = el("div", { className: "minimal-pillars-grid" }, currentChart.pillars.map((p, idx) => {
+      const rels = interactions.byPillar[idx] || [];
+      const hasHit = rels.length > 0;
+      const primaryTone = hasHit
+        ? (rels.find((r) => r.relationType === "clash") || rels[0]).tone
+        : "";
+      const stemHit = rels.some((r) => r.targetPart === "stem");
+      const branchHit = rels.some((r) => r.targetPart === "branch");
+
+      return el("div", {
+        className: "pillar-mini-card" + (hasHit ? " is-hit hit-" + primaryTone : "") + (idx === 2 ? " is-daymaster" : "")
+      }, [
+        el("div", { className: "pm-head" }, [
+          el("span", { className: "pm-label", text: p.label }),
+          el("span", { className: "pm-palace", text: palaceShortNames[idx] })
+        ]),
+        p.unknown
+          ? el("div", { className: "pm-glyph-unknown", text: "時辰未知" })
+          : el("div", { className: "pm-glyphs" }, [
+              el("div", { className: "pm-char el-" + p.stemElement + (stemHit ? " char-hit" : "") }, [
+                el("span", { className: "pm-big", text: p.stemText }),
+                el("span", { className: "pm-sub", text: p.stemYinYang + p.stemElement })
+              ]),
+              el("div", { className: "pm-char el-" + p.branchElement + (branchHit ? " char-hit" : "") }, [
+                el("span", { className: "pm-big", text: p.branchText }),
+                el("span", { className: "pm-sub", text: p.branchElement + "・" + p.zodiac })
+              ])
+            ]),
+        el("div", { className: "pm-tengod", text: p.tenGod }),
+        hasHit
+          ? el("div", { className: "pm-hits" }, rels.map((r) =>
+              el("span", { className: "hit-chip hit-chip-" + r.tone, text: r.pairText })
+            ))
+          : el("div", { className: "pm-hits-empty", text: "平穩" })
       ]);
     }));
 
-    card.appendChild(grid);
+    card.appendChild(minimalGrid);
+    card.appendChild(buildAdvancedDetails(currentChart));
   }
 
-  function renderInterpretation(chart) {
-    const card = document.getElementById("interpretCard");
+  function buildRadarSvg(dimensions) {
+    const W = 344;
+    const H = 264;
+    const cx = 172;
+    const cy = 136;
+    const R = 78;
+    const count = dimensions.length;
+
+    const pointAt = (idx, ratio) => {
+      const angle = (-90 + (360 / count) * idx) * (Math.PI / 180);
+      return {
+        x: Math.round((cx + R * ratio * Math.cos(angle)) * 10) / 10,
+        y: Math.round((cy + R * ratio * Math.sin(angle)) * 10) / 10
+      };
+    };
+
+    const children = [];
+
+    // 三層五邊形參考網格
+    for (const lvl of [0.33, 0.66, 1.0]) {
+      const pts = [];
+      for (let i = 0; i < count; i++) {
+        const pt = pointAt(i, lvl);
+        pts.push(pt.x + "," + pt.y);
+      }
+      children.push(svgEl("polygon", { points: pts.join(" "), class: "radar-grid" }));
+    }
+
+    // 放射軸線與標籤
+    for (let i = 0; i < count; i++) {
+      const outer = pointAt(i, 1.0);
+      children.push(svgEl("line", { x1: cx, y1: cy, x2: outer.x, y2: outer.y, class: "radar-axis" }));
+      const lblPt = pointAt(i, 1.24);
+      const anchor = Math.abs(lblPt.x - cx) < 12 ? "middle" : (lblPt.x > cx ? "start" : "end");
+      const dy = lblPt.y < cy - 30 ? -2 : (lblPt.y > cy + 40 ? 10 : 4);
+      children.push(svgEl("text", {
+        x: lblPt.x,
+        y: lblPt.y + dy,
+        "text-anchor": anchor,
+        class: "radar-label",
+        text: dimensions[i].label
+      }));
+    }
+
+    // 資料多邊形與圓點
+    const dataPts = dimensions.map((d, i) => pointAt(i, Math.max(0.15, Math.min(1, d.score / 100))));
+    children.push(svgEl("polygon", {
+      points: dataPts.map((pt) => pt.x + "," + pt.y).join(" "),
+      class: "radar-shape"
+    }));
+    for (const pt of dataPts) {
+      children.push(svgEl("circle", { cx: pt.x, cy: pt.y, r: "4", class: "radar-dot" }));
+    }
+
+    return svgEl("svg", {
+      viewBox: "0 0 " + W + " " + H,
+      class: "radar-svg",
+      role: "img",
+      "aria-label": "流年五維領域能量雷達圖"
+    }, children);
+  }
+
+  function renderYearInsightCard(ctx) {
+    const card = document.getElementById("yearInsightCard");
     clearNode(card);
-    const report = interpret.generateInterpretation(chart);
+
+    const { luckPillar, activeMetric } = ctx;
+    const fy = activeMetric.flowYear;
+    const energy = activeMetric.energy;
+    const modern = interpret.generateYearModernInsights(
+      currentChart,
+      luckPillar,
+      fy,
+      activeMetric.interactions,
+      energy
+    );
 
     card.appendChild(el("div", { className: "card-header" }, [
-      el("h2", { text: "個人命盤解析摘要" }),
+      el("div", { className: "section-kicker-wrap" }, [
+        el("span", { className: "section-kicker", text: "降維翻譯・現代生活解讀" }),
+        el("h2", { text: fy.year + " 年（" + fy.ganZhi + "）運勢關鍵標籤與領域雷達" })
+      ]),
+      el("span", { className: "badge", text: "年度節奏：" + energy.trendTag })
+    ]));
+
+    card.appendChild(el("p", { className: "year-headline", text: modern.yearHeadline }));
+
+    // 白話生活標籤卡（預設不堆術語，點擊才展開八字原理）
+    const tagsGrid = el("div", { className: "plain-tags-grid" }, modern.plainTags.map((item) =>
+      el("div", { className: "plain-tag-card tone-" + item.tone }, [
+        el("div", { className: "plain-tag-head" }, [
+          el("span", { className: "plain-tag-pill tone-pill-" + item.tone, text: item.badge })
+        ]),
+        el("p", { className: "plain-tag-text", text: item.plainText }),
+        el("details", { className: "principle-details" }, [
+          el("summary", { text: "查看背後的八字原理" }),
+          el("p", { className: "principle-text", text: item.principle })
+        ])
+      ])
+    ));
+
+    // 五維領域雷達圖 ＋ 橫向能量條
+    const radarWrap = el("div", { className: "radar-layout" }, [
+      el("div", { className: "radar-svg-wrap" }, [
+        buildRadarSvg(energy.dimensions)
+      ]),
+      el("div", { className: "radar-bars" }, energy.dimensions.map((d) =>
+        el("div", { className: "dim-row" }, [
+          el("div", { className: "dim-head" }, [
+            el("span", { className: "dim-label", text: d.label }),
+            el("span", { className: "dim-score", text: d.score + " 分" })
+          ]),
+          el("div", {
+            className: "bar-track dim-track",
+            role: "progressbar",
+            "aria-label": d.label + "能量指數",
+            "aria-valuemin": "0",
+            "aria-valuemax": "100",
+            "aria-valuenow": String(d.score)
+          }, [
+            el("div", { className: "bar-fill dim-fill", style: { width: d.score + "%" } })
+          ])
+        ])
+      ))
+    ]);
+
+    card.appendChild(tagsGrid);
+    card.appendChild(el("h3", { className: "sub-section-title", text: "五維生活領域能量分布" }));
+    card.appendChild(radarWrap);
+  }
+
+  function renderDynamicSections() {
+    if (!currentChart) return;
+    const ctx = getActiveCycleContext();
+    renderTimelineCard(ctx);
+    renderPillarsStage(ctx);
+    renderYearInsightCard(ctx);
+  }
+
+  function renderInterpretation(chart, report) {
+    const card = document.getElementById("interpretCard");
+    clearNode(card);
+
+    card.appendChild(el("div", { className: "card-header" }, [
+      el("div", { className: "section-kicker-wrap" }, [
+        el("span", { className: "section-kicker", text: "先天結構・深度閱讀" }),
+        el("h2", { text: "本命深度解析摘要" })
+      ]),
       el("span", { className: "badge", text: "日主強弱：" + report.strengthLabel })
     ]));
 
@@ -438,7 +1018,7 @@
 
   function initMobileNavObserver() {
     if (typeof window.IntersectionObserver !== "function") return;
-    const targetIds = ["inputSection", "pillarsCard", "elementsCard", "luckCard", "interpretCard"];
+    const targetIds = ["inputSection", "timelineCard", "pillarsCard", "yearInsightCard", "interpretCard"];
     const observer = new window.IntersectionObserver(
       (entries) => {
         if (!isMobileViewport()) return;
@@ -531,12 +1111,19 @@
     }
     try {
       currentChart = engine.calculateBaZi(input);
-      renderMeta(currentChart, input.name);
-      renderPillars(currentChart);
-      renderElements(currentChart);
-      renderLuck(currentChart);
-      renderFlowYears(currentChart);
-      renderInterpretation(currentChart);
+      currentReport = interpret.generateInterpretation(currentChart);
+
+      const thisYear = new Date().getFullYear();
+      const defaultLuck = engine.findLuckPillarForYear(currentChart.luck, thisYear);
+      selectedLuckStep = defaultLuck ? defaultLuck.step : 1;
+      selectedYear =
+        defaultLuck && thisYear >= defaultLuck.yearFrom && thisYear <= defaultLuck.yearTo
+          ? thisYear
+          : (defaultLuck ? defaultLuck.yearFrom : thisYear);
+
+      renderHeroCard(currentChart, currentReport, input.name);
+      renderDynamicSections();
+      renderInterpretation(currentChart, currentReport);
       updateCollapsedSummary();
     } catch (err) {
       showBanner("排盤失敗：" + (err && err.message ? err.message : "請檢查輸入格式。"), "error");
