@@ -1157,6 +1157,81 @@
     };
   }
 
+  /**
+   * 判定本命四柱內部兩兩之間的「合、沖、刑、害、半合」互動
+   */
+  function analyzeNatalInteractions(pillars) {
+    const items = [];
+    if (!Array.isArray(pillars)) {
+      return { items, hasAny: false };
+    }
+    const count = Math.min(4, pillars.length);
+    for (let i = 0; i < count; i++) {
+      const a = pillars[i];
+      if (!a || a.unknown) continue;
+      for (let j = i + 1; j < count; j++) {
+        const b = pillars[j];
+        if (!b || b.unknown) continue;
+        const pA = PILLAR_PALACES[i];
+        const pB = PILLAR_PALACES[j];
+        const adjacent = j - i === 1;
+
+        const pushItem = (targetPart, relationType, relationLabel, shortBadge, tone, pairText) => {
+          items.push({
+            pillarAIndex: i,
+            pillarBIndex: j,
+            pillarALabel: pA.label,
+            pillarBLabel: pB.label,
+            adjacent,
+            targetPart,
+            relationType,
+            relationLabel,
+            shortBadge,
+            tone,
+            pairText
+          });
+        };
+
+        if (Number.isInteger(a.stem) && Number.isInteger(b.stem)) {
+          const sKey = makePairKey(a.stem, b.stem);
+          if (STEM_COMBINE_MAP[sKey]) {
+            pushItem("stem", "combine", "天干五合", "合", "harmonious", a.stemText + b.stemText + STEM_COMBINE_MAP[sKey]);
+          } else if (STEM_CLASH_SET.has(sKey)) {
+            pushItem("stem", "clash", "天干相沖", "沖", "dynamic", a.stemText + b.stemText + "相沖");
+          }
+        }
+
+        if (Number.isInteger(a.branch) && Number.isInteger(b.branch)) {
+          const bKey = makePairKey(a.branch, b.branch);
+          if (BRANCH_CLASH_SET.has(bKey)) {
+            pushItem("branch", "clash", "地支六沖", "沖", "dynamic", a.branchText + b.branchText + "沖");
+          } else if (BRANCH_SIX_COMBINE_MAP[bKey]) {
+            pushItem("branch", "combine", "地支六合", "合", "harmonious", a.branchText + b.branchText + BRANCH_SIX_COMBINE_MAP[bKey]);
+          } else if (a.branch !== b.branch) {
+            for (const grp of BRANCH_TRINE_GROUPS) {
+              if (grp.branches.includes(a.branch) && grp.branches.includes(b.branch)) {
+                pushItem("branch", "halfTrine", "三合半合", "半合", "harmonious", a.branchText + b.branchText + "半合" + grp.element);
+                break;
+              }
+            }
+          }
+
+          if (BRANCH_PUNISH_MAP[bKey]) {
+            pushItem("branch", "punish", "地支相刑", "刑", "caution", a.branchText + b.branchText + BRANCH_PUNISH_MAP[bKey]);
+          }
+          if (BRANCH_HARM_SET.has(bKey)) {
+            pushItem("branch", "harm", "地支六害", "害", "caution", a.branchText + b.branchText + "相害");
+          }
+        }
+      }
+    }
+
+    return {
+      items,
+      hasAny: items.length > 0
+    };
+  }
+
   function getLuckCycleYears(luckPillar, dayStemIdx) {
     if (!luckPillar || !Number.isInteger(luckPillar.yearFrom)) return [];
     return computeFlowYears(luckPillar.yearFrom, 10, dayStemIdx);
@@ -1323,6 +1398,7 @@
     deltaTSeconds,
     equationOfTimeMinutes,
     analyzeGanZhiInteractions,
+    analyzeNatalInteractions,
     getLuckCycleYears,
     findLuckPillarForYear,
     evaluateYearEnergy
