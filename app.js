@@ -154,7 +154,7 @@
     document.getElementById("profileId").value = profile.id || "";
     document.getElementById("profileName").value = profile.name || "範例命盤";
     document.getElementById("gender").value = profile.gender === "F" ? "F" : "M";
-    document.getElementById("birthDate").value = profile.birthDate || "1995-05-12";
+    document.getElementById("birthDate").value = profile.birthDate || "1976-06-07";
     const isUnknown = !profile.birthTime || profile.birthTime === "unknown";
     document.getElementById("timeUnknown").checked = isUnknown;
     if (!isUnknown) {
