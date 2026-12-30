@@ -82,11 +82,14 @@
   const GENERATED_BY = { 木: "水", 火: "木", 土: "火", 金: "土", 水: "金" };
 
   function generateInterpretation(chart) {
+    if (!chart || !chart.meta || !Array.isArray(chart.pillars) || chart.pillars.length < 4) {
+      throw new Error("命盤資料結構不完整，無法產生解析摘要");
+    }
     const dm = chart.meta.dayMaster;
     const dmEl = chart.meta.dayMasterElement;
     const trait = DAY_MASTER_TRAITS[dm] || DAY_MASTER_TRAITS["甲"];
 
-    const fe = chart.fiveElements;
+    const fe = chart.fiveElements || { percentages: {}, missing: [], strongest: dmEl, weakest: dmEl };
     const monthBranchEl = chart.pillars[1].branchElement;
     const monthSupport =
       monthBranchEl === dmEl ||
@@ -111,17 +114,26 @@
       favorableHint = supportEl;
     }
 
+    const isTimeUnknown = Boolean(chart.pillars[3].unknown);
+    if (isTimeUnknown) {
+      balanceNote += "（註：目前未填寫出生時辰，此強弱為三柱初步估算。）";
+    }
+
     const weakestEl = fe.weakest;
     const missingText = fe.missing.length > 0
       ? "明字未見「" + fe.missing.join("、") + "」（不代表完全缺失，需合併地支藏干與大運觀察）。"
       : "五行明字俱全，基礎結構相對完整。";
 
-    const topTenGods = Object.entries(chart.tenGodCounts).slice(0, 3);
+    const topTenGods = Object.entries(chart.tenGodCounts || {}).slice(0, 3);
     const tenGodInsights = topTenGods.map(([name, score]) => ({
       name,
       score,
       text: TEN_GOD_SUMMARY[name] || ""
     }));
+
+    const dayMainHidden = chart.pillars[2].hiddenStems && chart.pillars[2].hiddenStems[0]
+      ? chart.pillars[2].hiddenStems[0].tenGod
+      : "—";
 
     const palaceNotes = [
       {
@@ -137,25 +149,25 @@
       {
         title: "日柱（" + chart.pillars[2].ganZhi + "）",
         scope: "核心自我與親密關係",
-        text: "日支為「" + chart.pillars[2].branchText + "」，本氣十神「" + chart.pillars[2].hiddenStems[0].tenGod + "」，反映內在狀態與伴侶互動模式。"
+        text: "日支為「" + chart.pillars[2].branchText + "」，本氣十神「" + dayMainHidden + "」，反映內在狀態與伴侶互動模式。"
       },
       {
-        title: chart.pillars[3].unknown ? "時柱（未填時辰）" : "時柱（" + chart.pillars[3].ganZhi + "）",
+        title: isTimeUnknown ? "時柱（未填時辰）" : "時柱（" + chart.pillars[3].ganZhi + "）",
         scope: "創造力、晚年與未來願景",
-        text: chart.pillars[3].unknown
+        text: isTimeUnknown
           ? "目前未填寫出生時辰，僅以三柱分析；補齊時辰後可進一步檢視晚年與個人作品能量。"
           : "反映思考延伸與長期累積，天干十神為「" + chart.pillars[3].tenGod + "」，納音「" + chart.pillars[3].nayin + "」。"
       }
     ];
 
     const tipEl = ELEMENT_TIPS[favorableHint] ? favorableHint : weakestEl;
-    const tip = ELEMENT_TIPS[tipEl];
+    const tip = ELEMENT_TIPS[tipEl] || ELEMENT_TIPS["木"];
 
     return {
       dayMasterTitle: dm + dmEl + "（" + chart.meta.dayMasterYinYang + dmEl + "｜" + trait.symbol + "）",
       dayMasterSummary: trait.summary,
       dayMasterReminder: trait.reminder,
-      strengthLabel,
+      strengthLabel: isTimeUnknown ? strengthLabel + "（三柱估算）" : strengthLabel,
       selfStrengthScore,
       balanceNote,
       elementHeadline: "能量最高：「" + fe.strongest + "」（" + fe.percentages[fe.strongest] + "%）｜相對偏弱：「" + weakestEl + "」（" + fe.percentages[weakestEl] + "%）",

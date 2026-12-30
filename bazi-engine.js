@@ -488,20 +488,44 @@
     if (year < 1900 || year > 2100) {
       throw new Error("目前支援年份範圍為 1900–2100 年");
     }
+    const checkDate = new Date(Date.UTC(year, month - 1, day));
+    if (
+      checkDate.getUTCFullYear() !== year ||
+      checkDate.getUTCMonth() !== month - 1 ||
+      checkDate.getUTCDate() !== day
+    ) {
+      throw new Error("出生日期不是有效的國曆日期");
+    }
+
     const gender = input.gender === "F" ? "F" : "M";
     const isTimeUnknown = !input.birthTime || input.birthTime === "unknown";
     let hour = 12;
     let minute = 0;
     if (!isTimeUnknown) {
+      if (typeof input.birthTime !== "string" || !/^\d{2}:\d{2}$/.test(input.birthTime)) {
+        throw new Error("出生時間格式必須為 HH:mm");
+      }
       const parts = input.birthTime.split(":").map(Number);
       hour = parts[0];
       minute = parts[1];
+      if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        throw new Error("出生時間超出有效範圍（00:00–23:59）");
+      }
     }
 
-    // 標準時間（UTC+8）轉 UTC 毫秒
+    // 標準時間（UTC+8）轉實際天文 UTC 毫秒
     const stdUtcMs = Date.UTC(year, month - 1, day, hour - 8, minute, 0);
     const useTrueSolar = Boolean(input.useTrueSolar) && !isTimeUnknown;
-    const longitude = Number.isFinite(Number(input.longitude)) ? Number(input.longitude) : 120;
+    const rawLon = input.longitude;
+    const parsedLon =
+      rawLon === null || rawLon === undefined || rawLon === "" || typeof rawLon === "boolean"
+        ? 120
+        : Number(rawLon);
+    if (!Number.isFinite(parsedLon) || parsedLon < -180 || parsedLon > 180) {
+      throw new Error("出生地經度必須介於 -180 至 180 度之間");
+    }
+    const longitude = Math.round(parsedLon * 100) / 100;
+
     let trueSolarOffsetMin = 0;
     let effectiveUtcMs = stdUtcMs;
     if (useTrueSolar) {
@@ -512,7 +536,7 @@
       effectiveUtcMs = stdUtcMs + trueSolarOffsetMin * 60000;
     }
 
-    // 換算有效台灣時間（UTC+8）以判斷日期與時辰
+    // 換算有效當地真太陽時鐘面（供日柱／時柱／晚子時判斷）
     const effDt = new Date(effectiveUtcMs + 8 * 3600000);
     const effYear = effDt.getUTCFullYear();
     const effMonth = effDt.getUTCMonth() + 1;
@@ -520,15 +544,15 @@
     const effHour = effDt.getUTCHours();
     const effMin = effDt.getUTCMinutes();
 
-    // 找當年與前一年、後一年的 12 節
+    // 節氣交節為全球同步天文時刻，應以實際出生 UTC 時刻（stdUtcMs）比對
     const terms = []
-      .concat(getJieTermsForYear(effYear - 1))
-      .concat(getJieTermsForYear(effYear))
-      .concat(getJieTermsForYear(effYear + 1))
+      .concat(getJieTermsForYear(year - 1))
+      .concat(getJieTermsForYear(year))
+      .concat(getJieTermsForYear(year + 1))
       .sort((a, b) => a.utcMs - b.utcMs);
 
-    const lichunThisYear = getJieTermsForYear(effYear).find((t) => t.name === "立春");
-    const baziYear = effectiveUtcMs < lichunThisYear.utcMs ? effYear - 1 : effYear;
+    const lichunThisYear = getJieTermsForYear(year).find((t) => t.name === "立春");
+    const baziYear = stdUtcMs < lichunThisYear.utcMs ? year - 1 : year;
     const yearSB = getYearStemBranch(baziYear);
 
     // 判斷目前所屬「節」以決定月支
@@ -536,12 +560,12 @@
     let nearestDiffMin = Infinity;
     let nearestTermName = "";
     for (const term of terms) {
-      const diffMin = Math.abs(effectiveUtcMs - term.utcMs) / 60000;
+      const diffMin = Math.abs(stdUtcMs - term.utcMs) / 60000;
       if (diffMin < nearestDiffMin) {
         nearestDiffMin = diffMin;
         nearestTermName = term.name;
       }
-      if (term.utcMs <= effectiveUtcMs) {
+      if (term.utcMs <= stdUtcMs) {
         currentTerm = term;
       }
     }
@@ -573,7 +597,6 @@
     let hourStemIdx = null;
     if (!isTimeUnknown) {
       hourBranchIdx = effHour === 23 ? 0 : Math.floor((effHour + 1) / 2);
-      // 若為晚子時且不換日，多數傳統排法仍用次日日干起子時或當日日干；此處於 split 模式明確採「當日日柱＋翌日子干」或「當日日干」?
       // 傳統「區分早晚子」主流（淵海子平／現代萬年曆）：日柱不變，時干依「當日日干」或「次日日干」各有派別。
       // 此處 split 模式維持當日日干起子時（較符合直覺且可與 nextDay 模式明顯區分）。
       hourStemIdx = getHourStem(dayStemIdx, hourBranchIdx);
@@ -588,13 +611,13 @@
     const fiveElements = computeFiveElements(pillars);
     const tenGodCounts = computeTenGodCounts(pillars);
     const luck = computeLuckPillars(
-      effectiveUtcMs,
+      stdUtcMs,
       yearSB.stem,
       monthStemIdx,
       monthBranchIdx,
       dayStemIdx,
       gender,
-      effYear
+      year
     );
 
     const flowStartYear = Number.isInteger(input.flowStartYear)

@@ -3,8 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <meta name="referrer" content="no-referrer">
   <meta name="description" content="純前端、零外部依賴、Local-First 個人八字命盤解析工具。所有資料僅存於瀏覽器本機。">
   <title>個人八字命盤解析｜Local-First 四柱排盤工具</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%238b3a2b'/%3E%3Ctext x='32' y='44' font-size='34' font-weight='700' text-anchor='middle' fill='%23ffffff' font-family='sans-serif'%3E%E5%91%BD%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -18,23 +21,36 @@
         </div>
       </div>
       <div class="header-actions">
-        <button id="themeToggleBtn" type="button" class="btn btn-ghost">墨夜模式</button>
+        <button id="fontToggleBtn" type="button" class="btn btn-ghost" aria-pressed="false">大字閱讀</button>
+        <button id="themeToggleBtn" type="button" class="btn btn-ghost" aria-pressed="false">墨夜模式</button>
         <button id="printBtn" type="button" class="btn btn-ghost">列印 / PDF</button>
       </div>
     </div>
   </header>
+
+  <nav id="mobileNav" class="mobile-nav" aria-label="手機快速導覽">
+    <a href="#inputSection" class="mobile-nav-link active" data-target="inputSection">生辰輸入</a>
+    <a href="#pillarsCard" class="mobile-nav-link" data-target="pillarsCard">四柱命盤</a>
+    <a href="#elementsCard" class="mobile-nav-link" data-target="elementsCard">五行比例</a>
+    <a href="#luckCard" class="mobile-nav-link" data-target="luckCard">大運流年</a>
+    <a href="#interpretCard" class="mobile-nav-link" data-target="interpretCard">命盤解析</a>
+  </nav>
 
   <main class="container">
     <div id="statusBanner" class="banner hidden" role="status" aria-live="polite"></div>
 
     <div class="layout-grid">
       <!-- 左側：輸入表單與本機命盤管理 -->
-      <aside class="sidebar">
-        <section class="card">
+      <aside class="sidebar" aria-label="生辰資料輸入與本機命盤管理">
+        <section id="inputSection" class="card input-card">
           <div class="card-header">
             <h2>生辰資料輸入</h2>
-            <span class="badge">國曆 UTC+8</span>
+            <div class="card-header-right">
+              <span class="badge">國曆 UTC+8</span>
+              <button id="toggleFormBtn" type="button" class="btn btn-small btn-ghost mobile-only" aria-expanded="true" aria-controls="baziForm">收合表單</button>
+            </div>
           </div>
+          <div id="collapsedSummary" class="collapsed-summary hidden"></div>
           <form id="baziForm" novalidate>
             <input type="hidden" id="profileId" value="">
 
@@ -83,7 +99,18 @@
               </label>
               <div id="longitudeWrap" class="sub-field hidden">
                 <label for="longitude">出生地經度（東經為正，台灣預設 120°E）</label>
-                <input id="longitude" type="number" step="0.1" min="-180" max="180" value="120.0">
+                <input id="longitude" type="number" step="0.1" min="-180" max="180" value="120.0" list="longitudePresets">
+                <datalist id="longitudePresets">
+                  <option value="121.5" label="台北 121.5°E"></option>
+                  <option value="120.7" label="台中 120.7°E"></option>
+                  <option value="120.2" label="台南 120.2°E"></option>
+                  <option value="120.3" label="高雄 120.3°E"></option>
+                  <option value="114.2" label="香港 114.2°E"></option>
+                  <option value="116.4" label="北京 116.4°E"></option>
+                  <option value="121.5" label="上海 121.5°E"></option>
+                  <option value="139.7" label="東京 139.7°E"></option>
+                  <option value="103.8" label="新加坡 103.8°E"></option>
+                </datalist>
               </div>
             </div>
 
@@ -102,10 +129,8 @@
           </div>
           <div class="history-tools">
             <button id="exportBtn" type="button" class="btn btn-small btn-ghost">匯出 JSON</button>
-            <label class="btn btn-small btn-ghost file-btn">
-              匯入 JSON
-              <input id="importInput" type="file" accept="application/json,.json" hidden>
-            </label>
+            <button id="importBtn" type="button" class="btn btn-small btn-ghost">匯入 JSON</button>
+            <input id="importInput" type="file" accept="application/json,.json" hidden aria-hidden="true" tabindex="-1">
             <button id="clearAllBtn" type="button" class="btn btn-small btn-danger-ghost">清空</button>
           </div>
           <div id="profileList" class="profile-list"></div>
@@ -113,13 +138,17 @@
       </aside>
 
       <!-- 右側：命盤結果區 -->
-      <section class="results" aria-live="polite">
+      <section class="results" aria-label="八字命盤解析結果">
         <div id="metaCard" class="card meta-card"></div>
         <div id="pillarsCard" class="card"></div>
         <div id="elementsCard" class="card"></div>
         <div id="luckCard" class="card"></div>
         <div id="flowCard" class="card"></div>
         <div id="interpretCard" class="card"></div>
+        <div class="mobile-bottom-actions">
+          <button id="backToFormBtn" type="button" class="btn btn-secondary">修改生辰資料</button>
+          <button id="backToTopBtn" type="button" class="btn btn-ghost">回到頂部</button>
+        </div>
       </section>
     </div>
   </main>
