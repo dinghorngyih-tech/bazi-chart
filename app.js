@@ -924,51 +924,160 @@
     renderYearInsightCard(ctx);
   }
 
+  function copyPlainText(text, buttonEl) {
+    const finishSuccess = () => {
+      if (buttonEl) {
+        const prev = buttonEl.textContent;
+        buttonEl.textContent = "已複製 ✓";
+        buttonEl.disabled = true;
+        window.setTimeout(() => {
+          buttonEl.textContent = prev;
+          buttonEl.disabled = false;
+        }, 1800);
+      }
+      showBanner("已複製本命解析文字摘要，可直接貼上保存或分享。", "info");
+    };
+    const fallbackCopy = () => {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        finishSuccess();
+      } catch (_err) {
+        showBanner("目前瀏覽器限制自動複製，請手動選取內容複製。", "warn");
+      } finally {
+        document.body.removeChild(ta);
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(finishSuccess).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  }
+
   function renderInterpretation(chart, report) {
     const card = document.getElementById("interpretCard");
     clearNode(card);
 
-    card.appendChild(el("div", { className: "card-header" }, [
+    const copyBtn = el("button", {
+      type: "button",
+      className: "btn btn-small btn-ghost",
+      text: "複製文字摘要",
+      onClick: () => copyPlainText(report.plainSummaryText || "", copyBtn)
+    });
+
+    card.appendChild(el("div", { className: "card-header interpret-header" }, [
       el("div", { className: "section-kicker-wrap" }, [
         el("span", { className: "section-kicker", text: "先天結構・深度閱讀" }),
         el("h2", { text: "本命深度解析摘要" })
       ]),
-      el("span", { className: "badge", text: "日主強弱：" + report.strengthLabel })
+      el("div", { className: "interpret-head-actions" }, [
+        el("span", { className: "badge", text: "日主強弱：" + report.strengthLabel }),
+        copyBtn
+      ])
     ]));
 
+    // 一、日主特質與出生季節調候
     card.appendChild(el("div", { className: "interpret-section" }, [
       el("h3", { text: "一、日主特質：" + report.dayMasterTitle }),
       el("p", { text: report.dayMasterSummary }),
+      report.seasonReading
+        ? el("div", { className: "season-box" }, [
+            el("span", {
+              className: "season-pill",
+              text: report.seasonName + "季格局・" + report.seasonLabel
+            }),
+            el("p", { text: report.seasonReading })
+          ])
+        : null,
       el("p", { text: "溫馨提醒：" + report.dayMasterReminder })
     ]));
+
+    // 二、五行平衡、加分與留意元素
+    const balanceChips = el("div", { className: "balance-chip-row" }, [
+      el("div", { className: "balance-chip-group" }, [
+        el("span", { className: "balance-chip-label", text: "加分／順勢元素：" }),
+        ...(report.favorableElements || [report.favorableHint]).map((name) =>
+          el("span", { className: "balance-chip is-good el-" + name, text: name })
+        )
+      ]),
+      (report.cautionElements && report.cautionElements.length > 0)
+        ? el("div", { className: "balance-chip-group" }, [
+            el("span", { className: "balance-chip-label", text: "留意／易失衡元素：" }),
+            ...report.cautionElements.map((name) =>
+              el("span", { className: "balance-chip is-caution el-" + name, text: name })
+            )
+          ])
+        : null
+    ]);
 
     card.appendChild(el("div", { className: "interpret-section" }, [
       el("h3", { text: "二、五行平衡與喜用參考" }),
       el("p", { text: report.elementHeadline }),
+      balanceChips,
+      el("p", { text: report.balanceReason || ("日主與印比佔比評估為「" + report.strengthLabel + "」（參考分數 " + report.selfStrengthScore + "%）：" + report.balanceNote) }),
       el("p", { text: report.missingText }),
-      el("p", { text: "日主與印比佔比評估為「" + report.strengthLabel + "」（參考分數 " + report.selfStrengthScore + "%）：" + report.balanceNote }),
       el("p", { text: report.lifestyleTip })
     ]));
 
-    if (report.tenGodInsights.length > 0) {
+    // 三、現代人生三大維度（事業／財富／感情）
+    if (Array.isArray(report.lifeDimensions) && report.lifeDimensions.length > 0) {
       card.appendChild(el("div", { className: "interpret-section" }, [
-        el("h3", { text: "三、主要十神傾向" }),
-        ...report.tenGodInsights.map((item) =>
-          el("p", null, [
-            el("strong", { text: item.name + "（權重 " + item.score + "）：" }),
-            item.text
+        el("h3", { text: "三、現代人生三大維度" }),
+        el("div", { className: "life-dim-grid" }, report.lifeDimensions.map((dim) =>
+          el("div", { className: "life-dim-card" }, [
+            el("div", { className: "life-dim-label", text: dim.label }),
+            el("div", { className: "life-dim-badge", text: dim.badge }),
+            el("p", { text: dim.text }),
+            el("details", { className: "principle-details" }, [
+              el("summary", { text: "查看命理依據" }),
+              el("p", { className: "principle-text", text: dim.basis })
+            ])
           ])
-        )
+        ))
       ]));
     }
 
+    // 四、原局內在化學反應（本命四柱內部合沖刑害）
     card.appendChild(el("div", { className: "interpret-section" }, [
-      el("h3", { text: "四、四柱宮位解讀" }),
+      el("h3", { text: "四、原局內在化學反應（四柱合沖刑害）" }),
+      (Array.isArray(report.natalInteractions) && report.natalInteractions.length > 0)
+        ? el("div", { className: "plain-tags-grid" }, report.natalInteractions.map((item) =>
+            el("div", { className: "plain-tag-card tone-" + item.tone }, [
+              el("div", { className: "plain-tag-head" }, [
+                el("span", { className: "plain-tag-pill tone-pill-" + item.tone, text: item.badge })
+              ]),
+              el("p", { className: "plain-tag-text", text: item.plainText }),
+              el("details", { className: "principle-details" }, [
+                el("summary", { text: "查看命理依據" }),
+                el("p", { className: "principle-text", text: item.principle })
+              ])
+            ])
+          ))
+        : el("p", { text: "✦ 本命四柱內部無明顯沖、刑、害，整體內在能量流轉相對平緩穩定，做事較不易受內部拉扯干擾。" })
+    ]));
+
+    // 五、四柱宮位語意解讀
+    card.appendChild(el("div", { className: "interpret-section" }, [
+      el("h3", { text: "五、四柱宮位語意解讀" }),
       el("div", { className: "palace-grid" }, report.palaceNotes.map((p) =>
         el("div", { className: "palace-box" }, [
           el("h4", { text: p.title }),
           el("div", { className: "palace-scope", text: p.scope }),
-          el("p", { text: p.text })
+          el("p", { text: p.text }),
+          p.basis
+            ? el("details", { className: "principle-details" }, [
+                el("summary", { text: "查看命理依據" }),
+                el("p", { className: "principle-text", text: p.basis })
+              ])
+            : null
         ])
       ))
     ]));
