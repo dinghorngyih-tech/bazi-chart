@@ -7,11 +7,17 @@
 
   const STORAGE_KEY = "bazi_personal_profiles_v1";
   const BACKUP_KEY = "bazi_corrupt_backup";
+  const THEME_KEY = "bazi_theme_pref";
+  const FONT_KEY = "bazi_font_pref";
   const SCHEMA_VERSION = 1;
   const MAX_PROFILES = 50;
+  const MAX_IMPORT_BYTES = 512 * 1024; // 512 KB
 
   let memoryFallback = null;
   let storageAvailable = null;
+  let degradedToMemory = false;
+  let memoryTheme = "light";
+  let memoryFontScale = "normal";
 
   function nowIso() {
     return new Date().toISOString();
@@ -47,7 +53,18 @@
 
   function sanitizeText(value, maxLen) {
     if (typeof value !== "string") return "";
-    return value.trim().slice(0, maxLen);
+    return value.replace(/[\u0000-\u001F\u007F]/g, "").trim().slice(0, maxLen);
+  }
+
+  function parseLongitude(value) {
+    if (value === null || value === undefined || value === "" || typeof value === "boolean") {
+      return 120;
+    }
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < -180 || num > 180) {
+      return 120;
+    }
+    return Math.round(num * 100) / 100;
   }
 
   function createDefaultState() {
@@ -87,11 +104,8 @@
     const birthDate = isValidBirthDate(raw.birthDate) ? raw.birthDate : null;
     const rawTime = raw.birthTime === undefined || raw.birthTime === null ? "unknown" : raw.birthTime;
     const birthTime = isValidBirthTime(rawTime) ? (rawTime === "" ? "unknown" : rawTime) : null;
-    const useTrueSolar = Boolean(raw.useTrueSolar);
-    const longitudeNum = Number(raw.longitude);
-    const longitude = Number.isFinite(longitudeNum) && longitudeNum >= -180 && longitudeNum <= 180
-      ? Math.round(longitudeNum * 100) / 100
-      : 120;
+    const useTrueSolar = Boolean(raw.useTrueSolar) && birthTime !== "unknown";
+    const longitude = parseLongitude(raw.longitude);
     const lateZiMode = raw.lateZiMode === "nextDay" ? "nextDay" : "split";
     const createdAt = isValidIsoDateString(raw.createdAt) ? raw.createdAt : nowIso();
     const updatedAt = isValidIsoDateString(raw.updatedAt) ? raw.updatedAt : createdAt;
@@ -136,10 +150,16 @@
     }
 
     const validProfiles = [];
+    const seenIds = new Set();
     let droppedCount = 0;
-    for (let i = 0; i < raw.profiles.length && validProfiles.length < MAX_PROFILES; i++) {
+    for (let i = 0; i < raw.profiles.length; i++) {
+      if (validProfiles.length >= MAX_PROFILES) {
+        droppedCount += raw.profiles.length - i;
+        break;
+      }
       const p = validateProfile(raw.profiles[i]);
-      if (p) {
+      if (p && !seenIds.has(p.id)) {
+        seenIds.add(p.id);
         validProfiles.push(p);
       } else {
         droppedCount += 1;
@@ -180,14 +200,16 @@
   }
 
   function loadState() {
-    if (!checkStorageAvailable()) {
+    if (!checkStorageAvailable() || degradedToMemory) {
       if (!memoryFallback) {
         memoryFallback = createDefaultState();
       }
       return {
         state: JSON.parse(JSON.stringify(memoryFallback)),
         degraded: true,
-        warning: "目前瀏覽器無法使用 localStorage（可能為無痕或受限模式），已降級為記憶體暫存。"
+        warning: degradedToMemory
+          ? "目前處於記憶體暫存降級模式（瀏覽器空間不足或寫入受限）。"
+          : "目前瀏覽器無法使用 localStorage（可能為無痕或受限模式），已降級為記憶體暫存。"
       };
     }
 
@@ -195,6 +217,7 @@
     try {
       rawString = window.localStorage.getItem(STORAGE_KEY);
     } catch (_err) {
+      degradedToMemory = true;
       if (!memoryFallback) memoryFallback = createDefaultState();
       return {
         state: JSON.parse(JSON.stringify(memoryFallback)),
@@ -235,7 +258,7 @@
     }
 
     const warning = result.droppedCount > 0
-      ? "部分損壞或格式不符的命盤紀錄（" + result.droppedCount + " 筆）已略過。"
+      ? "部分損壞、重複或超出上限的命盤紀錄（" + result.droppedCount + " 筆）已略過。"
       : null;
 
     return {
@@ -266,6 +289,7 @@
     }
 
     if (!checkStorageAvailable()) {
+      degradedToMemory = true;
       memoryFallback = validated.state;
       return {
         ok: true,
@@ -277,6 +301,8 @@
 
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(validated.state));
+      degradedToMemory = false;
+      memoryFallback = null;
       return {
         ok: true,
         degraded: false,
@@ -284,6 +310,7 @@
         warning: null
       };
     } catch (_err) {
+      degradedToMemory = true;
       memoryFallback = validated.state;
       return {
         ok: true,
@@ -292,6 +319,66 @@
         warning: "瀏覽器儲存空間已滿或遭阻擋，已降級為記憶體暫存。"
       };
     }
+  }
+
+  function loadTheme() {
+    if (!checkStorageAvailable()) {
+      return memoryTheme;
+    }
+    try {
+      const saved = window.localStorage.getItem(THEME_KEY);
+      if (saved === "dark" || saved === "light") {
+        memoryTheme = saved;
+        return saved;
+      }
+      return memoryTheme;
+    } catch (_err) {
+      return memoryTheme;
+    }
+  }
+
+  function saveTheme(theme) {
+    const safeTheme = theme === "dark" ? "dark" : "light";
+    memoryTheme = safeTheme;
+    if (!checkStorageAvailable()) {
+      return safeTheme;
+    }
+    try {
+      window.localStorage.setItem(THEME_KEY, safeTheme);
+    } catch (_err) {
+      // 受限或配額已滿時僅保留於記憶體
+    }
+    return safeTheme;
+  }
+
+  function loadFontScale() {
+    if (!checkStorageAvailable()) {
+      return memoryFontScale;
+    }
+    try {
+      const saved = window.localStorage.getItem(FONT_KEY);
+      if (saved === "large" || saved === "normal") {
+        memoryFontScale = saved;
+        return saved;
+      }
+      return memoryFontScale;
+    } catch (_err) {
+      return memoryFontScale;
+    }
+  }
+
+  function saveFontScale(scale) {
+    const safeScale = scale === "large" ? "large" : "normal";
+    memoryFontScale = safeScale;
+    if (!checkStorageAvailable()) {
+      return safeScale;
+    }
+    try {
+      window.localStorage.setItem(FONT_KEY, safeScale);
+    } catch (_err) {
+      // 受限或配額已滿時僅保留於記憶體
+    }
+    return safeScale;
   }
 
   function generateId() {
@@ -303,18 +390,18 @@
     const loaded = loadState();
     const state = loaded.state;
     const now = nowIso();
-    const id = profileInput.id ? sanitizeText(profileInput.id, 64) : generateId();
+    const id = profileInput && profileInput.id ? sanitizeText(profileInput.id, 64) : generateId();
     const existingIdx = state.profiles.findIndex((p) => p.id === id);
 
     const candidate = validateProfile({
       id,
-      name: profileInput.name,
-      gender: profileInput.gender,
-      birthDate: profileInput.birthDate,
-      birthTime: profileInput.birthTime,
-      useTrueSolar: profileInput.useTrueSolar,
-      longitude: profileInput.longitude,
-      lateZiMode: profileInput.lateZiMode,
+      name: profileInput ? profileInput.name : "",
+      gender: profileInput ? profileInput.gender : null,
+      birthDate: profileInput ? profileInput.birthDate : null,
+      birthTime: profileInput ? profileInput.birthTime : "unknown",
+      useTrueSolar: profileInput ? profileInput.useTrueSolar : false,
+      longitude: profileInput ? profileInput.longitude : 120,
+      lateZiMode: profileInput ? profileInput.lateZiMode : "split",
       createdAt: existingIdx >= 0 ? state.profiles[existingIdx].createdAt : now,
       updatedAt: now
     });
@@ -379,6 +466,9 @@
     if (typeof jsonString !== "string" || jsonString.trim() === "") {
       return { ok: false, warning: "匯入內容為空。" };
     }
+    if (jsonString.length > MAX_IMPORT_BYTES) {
+      return { ok: false, warning: "匯入檔案過大（上限 512 KB），請確認是否為有效的命盤備份檔。" };
+    }
     let parsed = null;
     try {
       parsed = JSON.parse(jsonString);
@@ -389,19 +479,25 @@
     if (!check.valid) {
       return { ok: false, warning: "匯入驗證失敗：" + check.reason };
     }
-    const saved = saveState(check.state);
+    const current = loadState();
+    const mergedState = Object.assign({}, check.state, {
+      revision: Math.max(current.state.revision, check.state.revision)
+    });
+    const saved = saveState(mergedState);
     return {
       ok: saved.ok,
       degraded: saved.degraded,
       state: saved.state,
       warning: check.droppedCount > 0
-        ? "已匯入，略過 " + check.droppedCount + " 筆無效紀錄。"
+        ? "已匯入，略過 " + check.droppedCount + " 筆無效、重複或超出上限的紀錄。"
         : saved.warning
     };
   }
 
   function clearAll() {
+    const current = loadState();
     const fresh = createDefaultState();
+    fresh.revision = current.state.revision;
     return saveState(fresh);
   }
 
@@ -409,14 +505,25 @@
   function _resetForTest() {
     memoryFallback = null;
     storageAvailable = null;
+    degradedToMemory = false;
+    memoryTheme = "light";
+    memoryFontScale = "normal";
   }
 
   const api = {
     STORAGE_KEY,
     BACKUP_KEY,
+    THEME_KEY,
+    FONT_KEY,
     SCHEMA_VERSION,
+    MAX_PROFILES,
+    MAX_IMPORT_BYTES,
     loadState,
     saveState,
+    loadTheme,
+    saveTheme,
+    loadFontScale,
+    saveFontScale,
     validateState,
     validateProfile,
     upsertProfile,
