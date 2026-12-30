@@ -1,5 +1,5 @@
 /**
- * app.js — 個人八字命盤解析互動層
+ * app.js — 丁丁解析命盤互動層
  * 安全原則：禁止使用 innerHTML / outerHTML / document.write / eval，一律透過 createElement + textContent 建構 DOM。
  */
 (function () {
