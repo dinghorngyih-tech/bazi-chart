@@ -255,14 +255,14 @@
     ]);
 
     const solarOffsetText = chart.input.useTrueSolar
-      ? (chart.meta.trueSolarOffsetMin >= 0 ? "+" : "") + chart.meta.trueSolarOffsetMin + " 分（" + chart.input.longitude + "°）"
-      : "未啟用";
+      ? "（真太陽時 " + (chart.meta.trueSolarOffsetMin >= 0 ? "+" : "") + chart.meta.trueSolarOffsetMin + " 分／" + chart.input.longitude + "°）"
+      : "";
 
     const quickFacts = [
       ["八字年份 / 生肖", chart.meta.baziYear + " 年（屬" + chart.meta.zodiac + "）"],
-      ["有效計算時間", chart.meta.effectiveTimeText],
+      ["有效計算時間", chart.meta.effectiveTimeText + solarOffsetText],
       ["所屬節氣", chart.meta.currentTermName + "（" + chart.meta.currentTermTime + "）"],
-      ["起運節奏", chart.luck.direction + "・" + chart.luck.startAgeYears + " 歲 " + chart.luck.startAgeMonths + " 月（真太陽時：" + solarOffsetText + "）"]
+      ["精確起運", chart.luck.direction + "・" + chart.luck.startAgeText + "（" + chart.luck.startDateText + " 起運）"]
     ];
 
     const factsGrid = el("div", { className: "meta-grid hero-facts" }, quickFacts.map(([label, value]) =>
@@ -658,6 +658,20 @@
       ]);
     }));
 
+    const astroItems = [
+      ["當年立春交節（換年基準）", chart.meta.lichunExactTime + "（UTC+8）"],
+      ["當月節氣邊界（換月基準）", chart.meta.currentTermName + " " + chart.meta.currentTermTime + " → " + chart.meta.nextTermName + " " + chart.meta.nextTermTime],
+      ["精確起運推算", chart.luck.direction + "｜距「" + chart.luck.refTermName + "」" + chart.luck.diffTermText + " → " + chart.luck.startAgeText + "（公曆 " + chart.luck.startDateText + " 起運）"],
+      ["內建天文曆法引擎", chart.meta.precisionLabel]
+    ];
+
+    const astroGrid = el("div", { className: "astro-precision-grid" }, astroItems.map(([k, v]) =>
+      el("div", { className: "astro-precision-item" }, [
+        el("span", { className: "astro-precision-label", text: k }),
+        el("span", { className: "astro-precision-value", text: v })
+      ])
+    ));
+
     const details = el("details", {
       className: "advanced-details",
       open: advancedDetailsOpen ? true : false,
@@ -666,7 +680,7 @@
       }
     }, [
       el("summary", { className: "advanced-summary" }, [
-        el("span", { text: "進階專業檢視（完整藏干、十神、納音、空亡、十二長生與五行分佈）" }),
+        el("span", { text: "進階專業檢視（完整藏干、十神、納音、空亡、五行分佈與天文節氣校驗）" }),
         el("span", { className: "advanced-summary-hint", text: "展開／收合" })
       ]),
       el("div", { className: "advanced-body" }, [
@@ -674,7 +688,9 @@
           el("table", { className: "bazi-table" }, [thead, tbody])
         ]),
         el("div", { className: "advanced-sub-title", text: "五行能量分佈（天干 1.0｜藏干 本氣 1.0 / 中氣 0.6 / 餘氣 0.3）" }),
-        bars
+        bars,
+        el("div", { className: "advanced-sub-title", text: "節氣與起運天文校驗（零外部依賴・本機高精度計算）" }),
+        astroGrid
       ])
     ]);
 

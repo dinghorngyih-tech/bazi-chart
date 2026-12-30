@@ -1,7 +1,8 @@
 /**
- * bazi-engine.js — 純原生 JS 四柱八字與天文節氣核心引擎（零外部依賴）
- * 支援：1900–2100 年節氣計算（Meeus 太陽黃經）、真太陽時校正、早/晚子時切換、
- * 藏干、十神、五行比例、納音、空亡、十二長生、八步大運、未來 10 年流年。
+ * bazi-engine.js — 純原生 JS 四柱八字與高精度天文節氣核心引擎（零外部依賴）
+ * 支援：1900–2100 年高精度節氣計算（VSOP87D 地球軌跡 + IAU 1980 章動 + ΔT 校正，誤差 < 1 分鐘）、
+ * 高精度真太陽時校正、早/晚子時切換、精確至年/月/日/時之大運起運推算、
+ * 藏干、十神、五行比例、納音、空亡、十二長生、沖合刑害與流年能量評估。
  */
 (function (root) {
   "use strict";
@@ -115,73 +116,280 @@
     return ms / 86400000 + 2440587.5;
   }
 
+  const DEG2RAD = Math.PI / 180;
+  const RAD2DEG = 180 / Math.PI;
+
   /**
-   * 太陽視黃經（度，Meeus Astronomical Algorithms 簡化式）
-   * 誤差約 0.01 度（對應節氣時間約 10–15 分鐘內）。
+   * VSOP87D 地球日心黃經週期項（L0–L5，Bretagnon & Francou 1988；振幅單位 10^-8 rad）
+   * 搭配 IAU 1980 章動與光行差校正，太陽視黃經精度可達角秒等級（節氣時刻誤差 < 1 分鐘）。
    */
-  function sunApparentLongitude(jd) {
-    const T = (jd - 2451545.0) / 36525.0;
-    const L0 = normalizeAngle(280.46646 + 36000.76983 * T + 0.0003032 * T * T);
-    const M = normalizeAngle(357.52911 + 35999.05029 * T - 0.0001537 * T * T);
-    const Mrad = (M * Math.PI) / 180;
-    const C =
-      (1.914602 - 0.004817 * T - 0.000014 * T * T) * Math.sin(Mrad) +
-      (0.019993 - 0.000101 * T) * Math.sin(2 * Mrad) +
-      0.000289 * Math.sin(3 * Mrad);
-    const trueLon = L0 + C;
-    const omega = 125.04 - 1934.136 * T;
-    const apparent = trueLon - 0.00569 - 0.00478 * Math.sin((omega * Math.PI) / 180);
-    return normalizeAngle(apparent);
+  const VSOP87D_EARTH_L = [
+    [
+      [175347046, 0, 0], [3341656, 4.6692568, 6283.07585], [34894, 4.6261, 12566.1517],
+      [3497, 2.7441, 5753.3849], [3418, 2.8289, 3.5231], [3136, 3.6277, 77713.7715],
+      [2676, 4.4181, 7860.4194], [2343, 6.1352, 3930.2097], [1324, 0.7425, 11506.7698],
+      [1273, 2.0371, 529.691], [1199, 1.1096, 1577.3435], [990, 5.233, 5884.927],
+      [902, 2.045, 26.298], [857, 3.508, 398.149], [780, 1.179, 5223.694],
+      [753, 2.533, 5507.553], [505, 4.583, 18849.228], [492, 4.205, 775.523],
+      [357, 2.92, 0.067], [317, 5.849, 11790.629], [284, 1.899, 796.298],
+      [271, 0.315, 10977.079], [243, 0.345, 5486.778], [206, 4.806, 2544.314],
+      [205, 1.869, 5573.143], [202, 2.458, 6069.777], [156, 0.833, 213.299],
+      [132, 3.411, 2942.463], [126, 1.083, 20.775], [115, 0.645, 0.98],
+      [103, 0.636, 4694.003], [102, 0.976, 15720.839], [102, 4.267, 7.114],
+      [99, 6.21, 2146.17], [98, 0.68, 155.42], [86, 5.98, 161000.69],
+      [85, 1.3, 6275.96], [85, 3.67, 71430.7], [80, 1.81, 17260.15],
+      [79, 3.04, 12036.46], [75, 1.76, 5088.63], [74, 3.5, 3154.69],
+      [74, 4.68, 801.82], [70, 0.83, 9437.76], [62, 3.98, 8827.39],
+      [61, 1.82, 7084.9], [57, 2.78, 6286.6], [56, 4.39, 14143.5],
+      [56, 3.47, 6279.55], [52, 0.19, 12139.55], [52, 1.33, 1748.02],
+      [51, 0.28, 5856.48], [49, 0.49, 1194.45], [41, 5.37, 8429.24],
+      [41, 2.4, 19651.05], [39, 6.17, 10447.39], [37, 6.04, 10213.29],
+      [37, 2.57, 1059.38], [36, 1.71, 2352.87], [36, 1.78, 6812.77],
+      [33, 0.59, 17789.85], [30, 0.44, 83996.85], [30, 2.74, 1349.87],
+      [25, 3.16, 4690.48]
+    ],
+    [
+      [628331966747, 0, 0], [206059, 2.678235, 6283.07585], [4303, 2.6351, 12566.1517],
+      [425, 1.59, 3.523], [119, 5.796, 26.298], [109, 2.966, 1577.344],
+      [93, 2.59, 18849.23], [72, 1.14, 529.69], [68, 1.87, 398.15],
+      [67, 4.41, 5507.55], [59, 2.89, 5223.69], [56, 2.17, 155.42],
+      [45, 0.4, 796.3], [36, 0.47, 775.52], [29, 2.65, 7.11],
+      [21, 5.34, 0.98], [19, 1.85, 5486.78], [19, 4.97, 213.3],
+      [17, 2.99, 6275.96], [16, 0.03, 2544.31], [16, 1.43, 2146.17],
+      [15, 1.21, 10977.08], [12, 2.83, 1748.02], [12, 3.26, 5088.63],
+      [12, 5.27, 1194.45], [12, 2.08, 4694], [11, 0.77, 553.57],
+      [10, 1.3, 6286.6], [10, 4.24, 1349.87], [9, 2.7, 242.73],
+      [9, 5.64, 951.72], [8, 5.3, 2352.87], [6, 2.65, 9437.76],
+      [6, 4.67, 4690.48]
+    ],
+    [
+      [52919, 0, 0], [8720, 1.0721, 6283.0758], [309, 0.867, 12566.152],
+      [27, 0.05, 3.52], [16, 5.19, 26.3], [16, 3.68, 155.42],
+      [10, 0.76, 18849.23], [9, 2.06, 77713.77], [7, 0.83, 775.52],
+      [5, 4.66, 1577.34], [4, 1.03, 7.11], [4, 3.44, 5573.14],
+      [3, 5.14, 796.3], [3, 6.05, 5507.55], [3, 1.19, 242.73],
+      [3, 6.12, 529.69], [3, 0.31, 398.15], [3, 2.28, 553.57],
+      [2, 4.38, 5223.69], [2, 3.75, 0.98]
+    ],
+    [
+      [289, 5.844, 6283.076], [35, 0, 0], [17, 5.49, 12566.15],
+      [3, 5.2, 155.42], [1, 4.72, 3.52], [1, 5.3, 18849.23], [1, 5.97, 242.73]
+    ],
+    [[114, 3.142, 0], [8, 4.13, 6283.08], [1, 3.84, 12566.15]],
+    [[1, 3.14, 0]]
+  ];
+
+  // IAU 1980 黃經章動與交角章動主要 20 項：[D, M, M', F, Ω, Δψ0, ΔψT, Δε0, ΔεT]（單位 0.0001 角秒）
+  const IAU1980_NUTATION = [
+    [0, 0, 0, 0, 1, -171996, -174.2, 92025, 8.9],
+    [-2, 0, 0, 2, 2, -13187, -1.6, 5736, -3.1],
+    [0, 0, 0, 2, 2, -2274, -0.2, 977, -0.5],
+    [0, 0, 0, 0, 2, 2062, 0.2, -895, 0.5],
+    [0, 1, 0, 0, 0, 1426, -3.4, 54, -0.1],
+    [0, 0, 1, 0, 0, 712, 0.1, -7, 0],
+    [-2, 1, 0, 2, 2, -517, 1.2, 224, -0.6],
+    [0, 0, 0, 2, 1, -386, -0.4, 200, 0],
+    [0, 0, 1, 2, 2, -301, 0, 129, -0.1],
+    [-2, -1, 0, 2, 2, 217, -0.5, -95, 0.3],
+    [-2, 0, 1, 0, 0, -158, 0, 0, 0],
+    [-2, 0, 0, 2, 1, 129, 0.1, -70, 0],
+    [0, 0, -1, 2, 2, 123, 0, -53, 0],
+    [2, 0, 0, 0, 0, 63, 0, 0, 0],
+    [0, 0, 1, 0, 1, 63, 0.1, -33, 0],
+    [2, 0, -1, 2, 2, -59, 0, 26, 0],
+    [0, 0, -1, 0, 1, -58, -0.1, 32, 0],
+    [0, 0, 1, 2, 1, -51, 0, 27, 0],
+    [-2, 0, 2, 0, 0, 48, 0, 0, 0],
+    [0, 0, -2, 2, 1, 46, 0, -24, 0]
+  ];
+
+  // IERS 2005–2026 實測 ΔT（TT - UT1，秒）關鍵節點
+  const IERS_DELTAT_ANCHORS = [
+    [2005, 64.69],
+    [2010, 66.07],
+    [2015, 67.64],
+    [2020, 69.36],
+    [2026, 69.18]
+  ];
+
+  /**
+   * ΔT = TT - UT（秒），結合 NASA Espenak & Meeus (2006) 分段多項式與 2005–2026 IERS 實測值。
+   */
+  function deltaTSeconds(decimalYear) {
+    const y = Number(decimalYear);
+    if (!Number.isFinite(y)) return 69.18;
+    if (y < 1920) {
+      const t = y - 1900;
+      return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t * t * t - 0.000197 * Math.pow(t, 4);
+    }
+    if (y < 1941) {
+      const t = y - 1920;
+      return 21.20 + 0.84493 * t - 0.076100 * t * t + 0.0020936 * t * t * t;
+    }
+    if (y < 1961) {
+      const t = y - 1950;
+      return 29.07 + 0.407 * t - (t * t) / 233 + (t * t * t) / 2547;
+    }
+    if (y < 1986) {
+      const t = y - 1975;
+      return 45.45 + 1.067 * t - (t * t) / 260 - (t * t * t) / 718;
+    }
+    if (y < 2005) {
+      const t = y - 2000;
+      return (
+        63.86 +
+        0.3345 * t -
+        0.060374 * t * t +
+        0.0017275 * t * t * t +
+        0.000651814 * Math.pow(t, 4) +
+        0.00002373599 * Math.pow(t, 5)
+      );
+    }
+    if (y <= 2026) {
+      for (let i = 0; i < IERS_DELTAT_ANCHORS.length - 1; i++) {
+        const a = IERS_DELTAT_ANCHORS[i];
+        const b = IERS_DELTAT_ANCHORS[i + 1];
+        if (y <= b[0]) {
+          const frac = (y - a[0]) / (b[0] - a[0]);
+          return a[1] + frac * (b[1] - a[1]);
+        }
+      }
+      return 69.18;
+    }
+    if (y < 2050) {
+      const t = y - 2026;
+      return 69.18 + 0.22 * t + 0.0055 * t * t;
+    }
+    const u = (y - 1820) / 100;
+    return -20 + 32 * u * u - 0.5628 * (2150 - y);
   }
 
-  // 均時差（分鐘）近似公式，用於真太陽時校正
-  function equationOfTimeMinutes(jd) {
-    const T = (jd - 2451545.0) / 36525.0;
-    const L0 = ((280.46646 + 36000.76983 * T) * Math.PI) / 180;
-    const e = 0.016708634 - 0.000042037 * T;
-    const M = ((357.52911 + 35999.05029 * T) * Math.PI) / 180;
-    const eps = ((23.439291 - 0.0130042 * T) * Math.PI) / 180;
-    const y = Math.tan(eps / 2) * Math.tan(eps / 2);
-    const E =
-      y * Math.sin(2 * L0) -
-      2 * e * Math.sin(M) +
-      4 * e * y * Math.sin(M) * Math.cos(2 * L0) -
-      0.5 * y * y * Math.sin(4 * L0) -
-      1.25 * e * e * Math.sin(2 * M);
-    return (E * 180 * 4) / Math.PI; // 轉分鐘
+  function evalVsopSeries(groups, tau) {
+    let total = 0;
+    let tauPow = 1;
+    for (let p = 0; p < groups.length; p++) {
+      const terms = groups[p];
+      let sum = 0;
+      for (let i = 0; i < terms.length; i++) {
+        sum += terms[i][0] * Math.cos(terms[i][1] + terms[i][2] * tau);
+      }
+      total += sum * tauPow;
+      tauPow *= tau;
+    }
+    return total * 1e-8;
+  }
+
+  function computeNutationDeg(T) {
+    const T2 = T * T;
+    const T3 = T2 * T;
+    const D = 297.85036 + 445267.111480 * T - 0.0019142 * T2 + T3 / 189474;
+    const M = 357.52772 + 35999.050340 * T - 0.0001603 * T2 - T3 / 300000;
+    const Mp = 134.96298 + 477198.867398 * T + 0.0086972 * T2 + T3 / 56250;
+    const F = 93.27191 + 483202.017538 * T - 0.0036825 * T2 + T3 / 327270;
+    const Om = 125.04452 - 1934.136261 * T + 0.0020708 * T2 + T3 / 450000;
+
+    let sumPsi = 0;
+    let sumEps = 0;
+    for (let i = 0; i < IAU1980_NUTATION.length; i++) {
+      const row = IAU1980_NUTATION[i];
+      const arg = (row[0] * D + row[1] * M + row[2] * Mp + row[3] * F + row[4] * Om) * DEG2RAD;
+      sumPsi += (row[5] + row[6] * T) * Math.sin(arg);
+      sumEps += (row[7] + row[8] * T) * Math.cos(arg);
+    }
+    return {
+      dPsiDeg: sumPsi / 36000000,
+      dEpsDeg: sumEps / 36000000
+    };
+  }
+
+  /**
+   * 計算 JDE（力學時 TT）下的太陽高精度視位置（VSOP87D + IAU 1980 章動 + 光行差）
+   */
+  function sunApparentPositionJde(jde) {
+    const tau = (jde - 2451545.0) / 365250.0;
+    const T = tau * 10.0;
+    const Lrad = evalVsopSeries(VSOP87D_EARTH_L, tau);
+    const Ldeg = normalizeAngle(Lrad * RAD2DEG);
+    // 地心幾何黃經並套用動態黃道至 FK5 參考系微調（Meeus Ch. 25）
+    const theta = normalizeAngle(Ldeg + 180 - 0.09033 / 3600);
+    // 日地距離 R（AU）供精確光行差 -20.4898" / R 使用
+    const Mrad = (357.52772 + 35999.050340 * T) * DEG2RAD;
+    const R = 1.00014 - 0.016707 * Math.cos(Mrad) - 0.00014 * Math.cos(2 * Mrad);
+    const { dPsiDeg, dEpsDeg } = computeNutationDeg(T);
+    const aberrationDeg = -20.4898 / (3600 * R);
+    const apparentLon = normalizeAngle(theta + dPsiDeg + aberrationDeg);
+
+    // 黃赤交角（Meeus Eq. 22.3）
+    const u = tau / 10;
+    const eps0Arcsec =
+      84381.448 +
+      u * (-4680.93 + u * (-1.55 + u * (1999.25 + u * (-51.38 + u * (-249.67 + u * (-39.05 + u * (7.12 + u * (27.87 + u * (5.79 + u * 2.45)))))))));
+    const trueObliquityDeg = eps0Arcsec / 3600 + dEpsDeg;
+
+    return {
+      apparentLon,
+      dPsiDeg,
+      trueObliquityDeg,
+      tau
+    };
+  }
+
+  function sunApparentLongitudeJde(jde) {
+    return sunApparentPositionJde(jde).apparentLon;
+  }
+
+  /**
+   * 高精度均時差（分鐘，Meeus Ch. 28 Eq. 28.3：E = 4(L0 - 0.0057183 - α + Δψ cos ε)）
+   * 誤差小於 1 秒，用於真太陽時校正。
+   */
+  function equationOfTimeMinutes(jdUtc) {
+    const decimalYear = 2000 + (jdUtc - 2451545.0) / 365.25;
+    const jde = jdUtc + deltaTSeconds(decimalYear) / 86400;
+    const pos = sunApparentPositionJde(jde);
+    const tau = pos.tau;
+    const L0 = normalizeAngle(
+      280.4664567 +
+      tau * (360007.6982779 + tau * (0.03032028 + tau * (1 / 49931 - tau / 15300 - (tau * tau) / 2000000)))
+    );
+    const lamRad = pos.apparentLon * DEG2RAD;
+    const epsRad = pos.trueObliquityDeg * DEG2RAD;
+    const alphaDeg = normalizeAngle(Math.atan2(Math.cos(epsRad) * Math.sin(lamRad), Math.cos(lamRad)) * RAD2DEG);
+    let diffDeg = angleDiff(L0 - 0.0057183 - alphaDeg + pos.dPsiDeg * Math.cos(epsRad), 0);
+    return diffDeg * 4;
   }
 
   const solarTermCache = new Map();
 
-  // 以二分搜尋求指定公曆年份某「節」的 UTC 毫秒時間
+  // 在力學時 JDE 以 48 步二分法求解太陽視黃經交節時刻，再扣減 ΔT 換算為標準 UTC 毫秒
   function findSolarTermUtcMs(year, targetLon, approxMonth) {
-    const startJd = toJulianDay(year, approxMonth, 1, 0) - 2;
-    const endJd = startJd + 14;
-    let lo = startJd;
-    let hi = endJd;
+    const startJde = toJulianDay(year, approxMonth, 1, 0) - 2;
+    const endJde = startJde + 14;
+    let lo = startJde;
+    let hi = endJde;
 
     // 確保區間包夾目標黃經
-    let fLo = angleDiff(sunApparentLongitude(lo), targetLon);
-    let fHi = angleDiff(sunApparentLongitude(hi), targetLon);
+    let fLo = angleDiff(sunApparentLongitudeJde(lo), targetLon);
+    let fHi = angleDiff(sunApparentLongitudeJde(hi), targetLon);
     if (fLo > 0) {
       lo -= 10;
-      fLo = angleDiff(sunApparentLongitude(lo), targetLon);
     }
     if (fHi < 0) {
       hi += 10;
-      fHi = angleDiff(sunApparentLongitude(hi), targetLon);
     }
 
-    for (let i = 0; i < 42; i++) {
+    for (let i = 0; i < 48; i++) {
       const mid = (lo + hi) / 2;
-      const diff = angleDiff(sunApparentLongitude(mid), targetLon);
+      const diff = angleDiff(sunApparentLongitudeJde(mid), targetLon);
       if (diff >= 0) {
         hi = mid;
       } else {
         lo = mid;
       }
     }
-    return jdToUtcMs((lo + hi) / 2);
+    const jde = (lo + hi) / 2;
+    const dtSec = deltaTSeconds(year + (approxMonth - 0.5) / 12);
+    const jdUtc = jde - dtSec / 86400;
+    return jdToUtcMs(jdUtc);
   }
 
   function getJieTermsForYear(year) {
@@ -202,14 +410,29 @@
     return list;
   }
 
+  // 四捨五入至最近整分（與中央氣象署、香港天文台日曆資料表慣例一致）
   function formatUtc8(utcMs) {
-    const d = new Date(utcMs + 8 * 3600000);
+    const roundedMs = Math.round(utcMs / 60000) * 60000;
+    const d = new Date(roundedMs + 8 * 3600000);
     const y = d.getUTCFullYear();
     const m = String(d.getUTCMonth() + 1).padStart(2, "0");
     const day = String(d.getUTCDate()).padStart(2, "0");
     const h = String(d.getUTCHours()).padStart(2, "0");
     const min = String(d.getUTCMinutes()).padStart(2, "0");
     return y + "-" + m + "-" + day + " " + h + ":" + min;
+  }
+
+  // 精確到秒（供天文節氣交節核對使用）
+  function formatUtc8Seconds(utcMs) {
+    const roundedMs = Math.round(utcMs / 1000) * 1000;
+    const d = new Date(roundedMs + 8 * 3600000);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    const h = String(d.getUTCHours()).padStart(2, "0");
+    const min = String(d.getUTCMinutes()).padStart(2, "0");
+    const sec = String(d.getUTCSeconds()).padStart(2, "0");
+    return y + "-" + m + "-" + day + " " + h + ":" + min + ":" + sec;
   }
 
   function getJiaziIndex(stemIdx, branchIdx) {
@@ -379,7 +602,7 @@
     );
   }
 
-  function computeLuckPillars(birthUtcMs, yearStemIdx, monthStemIdx, monthBranchIdx, dayStemIdx, gender, birthYear) {
+  function computeLuckPillars(birthUtcMs, yearStemIdx, monthStemIdx, monthBranchIdx, dayStemIdx, gender, birthYear, isTimeUnknown) {
     const isYangYear = yearStemIdx % 2 === 0;
     const isForward = (isYangYear && gender === "M") || (!isYangYear && gender === "F");
 
@@ -401,21 +624,56 @@
       }
     }
 
+    const refTerm = isForward ? nextTerm : prevTerm;
     const diffMs = isForward
       ? Math.max(0, nextTerm.utcMs - birthUtcMs)
       : Math.max(0, birthUtcMs - prevTerm.utcMs);
-    const diffDays = diffMs / 86400000;
-    // 傳統三天折一年，一天折四個月，一時辰折十天
-    const startAgeExact = diffDays / 3;
-    const startAgeYears = Math.floor(startAgeExact);
-    const startAgeMonths = Math.floor((startAgeExact - startAgeYears) * 12);
-    const startYear = birthYear + startAgeYears;
+
+    // 距參考節氣的實際時間差（天／時／分）
+    const diffTotalMin = Math.round(diffMs / 60000);
+    const diffDaysInt = Math.floor(diffTotalMin / 1440);
+    const diffHoursInt = Math.floor((diffTotalMin % 1440) / 60);
+    const diffMinsInt = diffTotalMin % 60;
+    const diffTermText = diffDaysInt + " 天 " + diffHoursInt + " 小時 " + diffMinsInt + " 分";
+
+    // 傳統精確折算法：3 天（72 時）= 1 歲（12 月 = 360 折算日）、1 天 = 4 月、1 時 = 5 天、12 分 = 1 天、1 分 = 2 小時
+    const totalLuckHours = Math.round((diffMs / 60000) * 2);
+    const startAgeYears = Math.floor(totalLuckHours / 8640);
+    const remAfterYears = totalLuckHours % 8640;
+    const startAgeMonths = Math.floor(remAfterYears / 720);
+    const remAfterMonths = remAfterYears % 720;
+    const startAgeDays = Math.floor(remAfterMonths / 24);
+    const startAgeHours = remAfterMonths % 24;
+
+    // 推算具體起運公曆日期時間（UTC+8 曆法疊加年／月／日／時）
+    const birthDt = new Date(birthUtcMs + 8 * 3600000);
+    const startUtcMs = Date.UTC(
+      birthDt.getUTCFullYear() + startAgeYears,
+      birthDt.getUTCMonth() + startAgeMonths,
+      birthDt.getUTCDate() + startAgeDays,
+      birthDt.getUTCHours() + startAgeHours - 8,
+      birthDt.getUTCMinutes(),
+      0
+    );
+    const startDt = new Date(startUtcMs + 8 * 3600000);
+    const startYear = startDt.getUTCFullYear();
+    const startDateText =
+      startYear + "-" +
+      String(startDt.getUTCMonth() + 1).padStart(2, "0") + "-" +
+      String(startDt.getUTCDate()).padStart(2, "0");
+    const startDateTime = formatUtc8(startUtcMs);
+
+    const startAgeText = isTimeUnknown
+      ? "約 " + startAgeYears + " 歲 " + startAgeMonths + " 個月（未填時辰以正午估算）"
+      : startAgeYears + " 歲 " + startAgeMonths + " 月 " + startAgeDays + " 天 " + startAgeHours + " 時";
+
+    const firstPillarAge = Math.max(0, startYear - birthYear);
 
     const pillars = [];
     for (let step = 1; step <= 8; step++) {
       const s = mod(monthStemIdx + (isForward ? step : -step), 10);
       const b = mod(monthBranchIdx + (isForward ? step : -step), 12);
-      const ageFrom = startAgeYears + (step - 1) * 10;
+      const ageFrom = firstPillarAge + (step - 1) * 10;
       const ageTo = ageFrom + 9;
       const yearFrom = startYear + (step - 1) * 10;
       const yearTo = yearFrom + 9;
@@ -438,10 +696,17 @@
 
     return {
       direction: isForward ? "順排" : "逆排",
-      refTermName: isForward ? nextTerm.name : prevTerm.name,
-      refTermTime: formatUtc8(isForward ? nextTerm.utcMs : prevTerm.utcMs),
+      refTermName: refTerm.name,
+      refTermTime: formatUtc8(refTerm.utcMs),
+      refTermExactTime: formatUtc8Seconds(refTerm.utcMs),
+      diffTermText,
       startAgeYears,
       startAgeMonths,
+      startAgeDays,
+      startAgeHours,
+      startAgeText,
+      startDateText,
+      startDateTime,
       startYear,
       pillars
     };
@@ -555,11 +820,13 @@
     const baziYear = stdUtcMs < lichunThisYear.utcMs ? year - 1 : year;
     const yearSB = getYearStemBranch(baziYear);
 
-    // 判斷目前所屬「節」以決定月支
+    // 判斷目前所屬「節」與下一個「節」以決定月支與精確交節邊界
     let currentTerm = terms[0];
+    let nextJieTerm = terms[terms.length - 1];
     let nearestDiffMin = Infinity;
     let nearestTermName = "";
-    for (const term of terms) {
+    for (let i = 0; i < terms.length; i++) {
+      const term = terms[i];
       const diffMin = Math.abs(stdUtcMs - term.utcMs) / 60000;
       if (diffMin < nearestDiffMin) {
         nearestDiffMin = diffMin;
@@ -567,10 +834,11 @@
       }
       if (term.utcMs <= stdUtcMs) {
         currentTerm = term;
+        nextJieTerm = terms[i + 1] || term;
       }
     }
-    const nearSolarTermWarning = nearestDiffMin <= 60
-      ? "出生時間距離節氣「" + nearestTermName + "」僅約 " + Math.round(nearestDiffMin) + " 分鐘，建議再與萬年曆核對。"
+    const nearSolarTermWarning = nearestDiffMin <= 5
+      ? "出生時間距離節氣「" + nearestTermName + "」僅約 " + Math.max(1, Math.round(nearestDiffMin)) + " 分鐘，已套用高精度天文演算法判定，仍建議依出生證明精確至秒核對。"
       : null;
 
     const monthBranchIdx = currentTerm.monthBranch;
@@ -617,7 +885,8 @@
       monthBranchIdx,
       dayStemIdx,
       gender,
-      year
+      year,
+      isTimeUnknown
     );
 
     const flowStartYear = Number.isInteger(input.flowStartYear)
@@ -637,8 +906,15 @@
       meta: {
         baziYear,
         zodiac: BRANCH_ZODIAC[yearSB.branch],
+        lichunTime: formatUtc8(lichunThisYear.utcMs),
+        lichunExactTime: formatUtc8Seconds(lichunThisYear.utcMs),
         currentTermName: currentTerm.name,
         currentTermTime: formatUtc8(currentTerm.utcMs),
+        currentTermExactTime: formatUtc8Seconds(currentTerm.utcMs),
+        nextTermName: nextJieTerm.name,
+        nextTermTime: formatUtc8(nextJieTerm.utcMs),
+        nextTermExactTime: formatUtc8Seconds(nextJieTerm.utcMs),
+        precisionLabel: "VSOP87D 地球軌跡 + IAU 1980 章動 + ΔT（誤差 < 1 分鐘）",
         nearSolarTermWarning,
         isLateZi,
         trueSolarOffsetMin,
@@ -1043,6 +1319,9 @@
     getKongWang,
     getChangSheng,
     formatUtc8,
+    formatUtc8Seconds,
+    deltaTSeconds,
+    equationOfTimeMinutes,
     analyzeGanZhiInteractions,
     getLuckCycleYears,
     findLuckPillarForYear,
